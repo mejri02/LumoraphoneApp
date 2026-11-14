@@ -1,0 +1,49 @@
+workflows:
+  lumore-android:
+    name: Lumore Android APK
+    max_build_duration: 120
+    instance_type: linux_x2
+
+    environment:
+      vars:
+        ANDROID_COMPILE_SDK: "36"
+        ANDROID_BUILD_TOOLS: "36.0.0"
+
+    scripts:
+      - name: Configure Android SDK
+        script: |
+          set -euo pipefail
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/local.properties"
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-$ANDROID_COMPILE_SDK" \
+            "build-tools;$ANDROID_BUILD_TOOLS"
+
+      - name: Install the pinned Gradle wrapper
+        script: |
+          set -euo pipefail
+          if ! command -v gradle >/dev/null 2>&1; then
+            curl -s "https://get.sdkman.io" | bash
+            source "$HOME/.sdkman/bin/sdkman-init.sh"
+            sdk install gradle 8.11.1
+          fi
+          gradle wrapper --gradle-version 8.11.1 --distribution-type bin
+
+      - name: Build installable APK
+        script: |
+          set -euo pipefail
+          if [ -n "${KEYSTORE_B64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ]; then
+            export KEYSTORE_FILE="$CM_BUILD_DIR/lumora-release.p12"
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_FILE"
+            test -s "$KEYSTORE_FILE"
+            keytool -list -keystore "$KEYSTORE_FILE" -storetype PKCS12 \
+              -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+            ./gradlew assembleRelease --no-daemon
+          else
+            echo "Signing variables are not configured; building a debug APK."
+            ./gradlew assembleDebug --no-daemon
+          fi
+
+    artifacts:
+      - app/build/outputs/apk/**/*.apk
+      - app/build/reports/**/*.html
