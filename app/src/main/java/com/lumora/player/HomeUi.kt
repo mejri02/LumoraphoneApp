@@ -463,7 +463,7 @@ fun SearchTab(vm: AppVM) {
             else {
                 val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + nav), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(res, key = { it.key }) { it -> SearchRow(vm, it) { vm.addRecentSearch(dq) } }
+                    items(res, key = { it.key }) { item -> SearchRow(vm, item) { vm.addRecentSearch(dq); vm.open(item) } }
                     if (total > res.size) item {
                         TextButton(onClick = { limit += 300 }, modifier = Modifier.fillMaxWidth()) { Text("Show more (${total - res.size})") }
                     }
