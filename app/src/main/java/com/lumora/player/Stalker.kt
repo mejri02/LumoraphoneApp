@@ -73,15 +73,96 @@ object Stalker {
         return "$origin/stalker_portal/misc/logos/320/$value"
     }
 
+    private fun field(o: JSONObject, vararg keys: String): String =
+        keys.firstNotNullOfOrNull { key ->
+            o.opt(key)?.takeUnless { it == JSONObject.NULL }?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        }.orEmpty()
+
+    private fun rows(response: JSONObject): List<JSONObject> =
+        list(response.opt("data")).ifEmpty {
+            list(response.opt("genres")).ifEmpty { list(response.opt("categories")) }
+        }
+
+    private fun channelKey(channel: JSONObject): String =
+        field(channel, "id", "ch_id", "cmd", "name").ifBlank { channel.toString() }
+
+    private fun genreId(genre: JSONObject): String = field(genre, "id", "genre_id", "category_id")
+    private fun genreTitle(genre: JSONObject): String = field(genre, "title", "name", "genre_name")
+    private fun channelGenreId(channel: JSONObject): String =
+        field(channel, "tv_genre_id", "genre_id", "category_id", "genre", "category")
+
     suspend fun catalog(s: Source, kind: String): List<Item> = session(s) { token ->
         if (kind == "live") {
-            val genres = runCatching { list(call(s, mapOf("type" to "itv", "action" to "get_genres"), token)) }.getOrDefault(emptyList())
-            val names = genres.associate { it.optString("id") to it.optString("title") }
-            val channelResponse = call(s, mapOf("type" to "itv", "action" to "get_all_channels"), token)
-            val channels = list(channelResponse.opt("data"))
-            channels.map { c ->
-                Item(c.optString("id"), c.optString("name").ifBlank { "Unknown" }, names[c.optString("tv_genre_id")] ?: "Uncategorized",
-                    logo(s, c.optString("logo")), "live", srcId = s.id, cmd = c.optString("cmd"))
+            // Stalker portals are inconsistent: channel genre IDs may be exposed under
+            // different keys, and some omit them from get_all_channels entirely.
+            val genreResponse = runCatching {
+                call(s, mapOf("type" to "itv", "action" to "get_genres"), token)
+            }.getOrNull()
+            val genres = genreResponse?.let { rows(it) }.orEmpty()
+            val names = LinkedHashMap<String, String>()
+            genres.forEach { genre ->
+                val id = genreId(genre)
+                val title = genreTitle(genre)
+                if (id.isNotBlank() && title.isNotBlank()) names[id] = title
+            }
+
+            val channelsByKey = LinkedHashMap<String, JSONObject>()
+            val assignedGenres = HashMap<String, String>()
+            val allResponse = runCatching {
+                call(s, mapOf("type" to "itv", "action" to "get_all_channels"), token)
+            }.getOrNull()
+            allResponse?.let { response ->
+                rows(response).forEach { channel ->
+                    channelsByKey[channelKey(channel)] = channel
+                }
+            }
+
+            fun resolvedGenre(channel: JSONObject): String {
+                val raw = channelGenreId(channel)
+                if (raw.isBlank() || raw == "0" || raw == "-1") return ""
+                return names[raw] ?: raw.takeIf { !it.all(Char::isDigit) }.orEmpty()
+            }
+
+            // When the global channel list has no usable genre metadata, query each
+            // genre directly. This recovers category membership from portals that only
+            // attach it to get_ordered_list responses.
+            val needsGenreRecovery = channelsByKey.isEmpty() ||
+                channelsByKey.values.any { resolvedGenre(it).isBlank() }
+            if (needsGenreRecovery && genres.isNotEmpty()) {
+                genres.forEach { genre ->
+                    val id = genreId(genre)
+                    val title = genreTitle(genre)
+                    if (id.isBlank() || title.isBlank()) return@forEach
+                    val categoryResponse = runCatching {
+                        call(s, mapOf(
+                            "type" to "itv",
+                            "action" to "get_ordered_list",
+                            "genre" to id,
+                            "p" to "1"
+                        ), token)
+                    }.getOrNull() ?: return@forEach
+                    rows(categoryResponse).forEach { channel ->
+                        val key = channelKey(channel)
+                        channelsByKey.putIfAbsent(key, channel)
+                        assignedGenres[key] = title
+                    }
+                }
+            }
+
+            channelsByKey.map { (key, channel) ->
+                val category = resolvedGenre(channel)
+                    .takeIf { it.isNotBlank() }
+                    ?: assignedGenres[key]
+                    ?: "Uncategorized"
+                Item(
+                    field(channel, "id", "ch_id").ifBlank { key },
+                    field(channel, "name", "title").ifBlank { "Unknown" },
+                    category,
+                    logo(s, field(channel, "logo", "logo_url")),
+                    "live",
+                    srcId = s.id,
+                    cmd = field(channel, "cmd", "url")
+                )
             }
         } else {
             val type = if (kind == "vod") "vod" else "series"
