@@ -17,15 +17,23 @@ android {
         versionName = "1.8.1"
     }
 
-    val ks = System.getenv("KEYSTORE_FILE")
+    // Prefer Codemagic's uploaded Code Signing Identity. Keep the legacy
+    // environment-variable names as a fallback for local/manual builds.
+    val ks = System.getenv("CM_KEYSTORE_PATH") ?: System.getenv("KEYSTORE_FILE")
+    val storePass = System.getenv("CM_KEYSTORE_PASSWORD") ?: System.getenv("KEYSTORE_PASSWORD")
+    val alias = System.getenv("CM_KEY_ALIAS") ?: System.getenv("KEY_ALIAS")
+    val keyPass = System.getenv("CM_KEY_PASSWORD")
+        ?: System.getenv("KEY_PASSWORD")
+        ?: storePass
+
     if (ks != null && file(ks).exists()) {
         signingConfigs {
             create("lumora") {
                 storeFile = file(ks)
                 storeType = "pkcs12"
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEYSTORE_PASSWORD")
+                storePassword = storePass
+                keyAlias = alias
+                keyPassword = keyPass
             }
         }
     }
