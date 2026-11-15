@@ -78,10 +78,28 @@ object Stalker {
             o.opt(key)?.takeUnless { it == JSONObject.NULL }?.toString()?.trim()?.takeIf { it.isNotEmpty() }
         }.orEmpty()
 
-    private fun rows(response: JSONObject): List<JSONObject> =
-        list(response.opt("data")).ifEmpty {
-            list(response.opt("genres")).ifEmpty { list(response.opt("categories")) }
+    /**
+     * Stalker middleware implementations do not all return the same envelope.
+     * Common variants include data as an array, data as an object keyed by row ID,
+     * and an extra data/js wrapper around either form. Unwrap those envelopes before
+     * treating object values as channel or genre rows.
+     */
+    private fun rows(response: JSONObject): List<JSONObject> {
+        fun extract(value: Any?): List<JSONObject> = when (value) {
+            is JSONArray -> (0 until value.length()).mapNotNull { value.optJSONObject(it) }
+            is JSONObject -> {
+                val wrappers = arrayOf("data", "js", "genres", "categories", "channels", "items", "results")
+                val nested = wrappers.firstNotNullOfOrNull { key ->
+                    value.opt(key)?.let(::extract)?.takeIf { it.isNotEmpty() }
+                }
+                nested ?: value.keys().asSequence()
+                    .mapNotNull { value.optJSONObject(it) }
+                    .toList()
+            }
+            else -> emptyList()
         }
+        return extract(response)
+    }
 
     private fun channelKey(channel: JSONObject): String =
         field(channel, "id", "ch_id", "cmd", "name").ifBlank { channel.toString() }
