@@ -63,16 +63,20 @@ private data class HomeData(
     val shows: List<Item>
 )
 
+@Composable
 private fun homeData(vm: AppVM): HomeData {
     val live = vm.catalog["live"].orEmpty()
     val vod = vm.catalog["vod"].orEmpty()
     val ser = vm.catalog["series"].orEmpty()
+    // Sorting a 100k-title catalog on every recomposition made the home screen janky.
+    val movies = remember(vod, vm.unlocked, vm.pin) { vod.filter { !vm.locked(it.group) }.distinctBy { it.key }.sortedByDescending { it.added }.take(14) }
+    val shows = remember(ser, vm.unlocked, vm.pin) { ser.filter { !vm.locked(it.group) }.distinctBy { it.key }.sortedByDescending { it.added }.take(14) }
     return HomeData(
         cw = vm.continueWatching(),
         live = live, vod = vod, ser = ser,
-        channels = vm.mostViewed().map { it.item }.ifEmpty { live.take(12) },
-        movies = vod.sortedByDescending { it.added }.take(14),
-        shows = ser.sortedByDescending { it.added }.take(14)
+        channels = vm.mostViewed().map { it.item }.ifEmpty { live.take(12) }.filter { !vm.locked(it.group) }.distinctBy { it.key },
+        movies = movies,
+        shows = shows
     )
 }
 
@@ -82,9 +86,9 @@ private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit
     val live = vm.catalog["live"]
     val vod = vm.catalog["vod"]
     val ser = vm.catalog["series"]
-    val channels = vm.mostViewed().map { v -> v.item }.ifEmpty { (live ?: emptyList()).take(12) }
-    val movies = remember(vod) { (vod ?: emptyList()).sortedByDescending { m -> m.added }.take(14) }
-    val shows = remember(ser) { (ser ?: emptyList()).sortedByDescending { m -> m.added }.take(14) }
+    val channels = vm.mostViewed().map { v -> v.item }.ifEmpty { (live ?: emptyList()).take(12) }.filter { c -> !vm.locked(c.group) }
+    val movies = remember(vod, vm.unlocked, vm.pin) { (vod ?: emptyList()).filter { m -> !vm.locked(m.group) }.sortedByDescending { m -> m.added }.take(14) }
+    val shows = remember(ser, vm.unlocked, vm.pin) { (ser ?: emptyList()).filter { m -> !vm.locked(m.group) }.sortedByDescending { m -> m.added }.take(14) }
     val busy = vm.isLoading("live") || vm.isLoading("vod") || vm.isLoading("series")
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -96,7 +100,7 @@ private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit
                     .padding(22.dp)
             ) {
                 Text("Welcome to Lumore", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("Add your Xtream or M3U source to start watching.", Modifier.padding(top = 6.dp, bottom = 14.dp), color = Color(0xFFD5D7E0))
+                Text("Add your Xtream, Stalker or M3U source to start watching.", Modifier.padding(top = 6.dp, bottom = 14.dp), color = Color(0xFFD5D7E0))
                 Button(onClick = onAddSource) { Text("Add source") }
             }
         }
@@ -314,7 +318,10 @@ fun CategoryScreen(vm: AppVM, ref: GroupRef) {
     var q by remember(ref) { mutableStateOf("") }
     var channelSort by rememberSaveable(ref.kind, ref.name) { mutableStateOf("name") }
     var favoritesOnly by rememberSaveable(ref.kind, ref.name) { mutableStateOf(false) }
-    val base = remember(all, ref) { if (ref.name.isEmpty()) all else all.filter { groupName(it.group) == ref.name } }
+    // "All titles" must not bypass the adult PIN, so locked categories are left out of it.
+    val base = remember(all, ref, vm.unlocked, vm.pin) {
+        if (ref.name.isEmpty()) all.filter { !vm.locked(it.group) } else all.filter { groupName(it.group) == ref.name }
+    }
     val searched = remember(base, q) { if (q.isBlank()) base else base.filter { it.name.contains(q.trim(), ignoreCase = true) } }
     val favoriteFiltered = remember(searched, favoritesOnly, vm.favs.toList()) {
         if (!favoritesOnly) searched else searched.filter { item -> vm.isFav(item) }
@@ -418,7 +425,7 @@ fun SearchTab(vm: AppVM) {
     var limit by remember { mutableStateOf(300) }
     LaunchedEffect(dq, tab) { limit = 300 }
     val res = remember(found, tab, limit) {
-        (if (tab == "all") (found["vod"].orEmpty() + found["series"].orEmpty() + found["live"].orEmpty()) else found[tab].orEmpty()).take(limit)
+        (if (tab == "all") (found["vod"].orEmpty() + found["series"].orEmpty() + found["live"].orEmpty()) else found[tab].orEmpty()).distinctBy { it.key }.take(limit)
     }
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -508,7 +515,8 @@ private fun WideRail(vm: AppVM, items: List<Item>, kicker: String? = null) {
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        items(items, key = { it.key }) { item ->
+        // Duplicate keys crash a LazyRow, and playlists do contain repeated entries.
+        items(items.distinctBy { it.key }, key = { it.key }) { item ->
             WideCard(
                 item = item,
                 kicker = kicker ?: if (item.kind == "live") "LIVE" else null,
@@ -527,7 +535,7 @@ private fun HomeCinema(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit)
     val hero = h.movies.firstOrNull() ?: h.shows.firstOrNull() ?: h.channels.firstOrNull()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         if (vm.sources.isEmpty()) item {
-            EmptyState("Welcome to Lumore", "Add your Xtream or M3U source to start watching.", "Add source", onAddSource)
+            EmptyState("Welcome to Lumore", "Add your Xtream, Stalker or M3U source to start watching.", "Add source", onAddSource)
         }
         if (hero != null) item {
             Box(Modifier.padding(16.dp)) {
@@ -670,7 +678,6 @@ private fun HomeNeon(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) {
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                NeonAction("TV Guide", Icons.Default.CalendarMonth) { vm.openGuide() }
                 NeonAction("Downloads", Icons.Default.Download) { vm.showDownloads = true }
                 NeonAction("Favorites", Icons.Default.Star) { onSeeAll() }
             }

@@ -266,22 +266,6 @@ fun TopTabs(selected: Int, items: List<Triple<String, ImageVector, Int>>, onSele
     }
 }
 
-/** Full-screen TV guide overlay (the guide itself lives in Guide.kt). */
-@Composable
-fun GuideScreen(vm: AppVM) {
-    BackHandler { vm.closeGuide() }
-    Column(Modifier.fillMaxSize().themeBackground().blockTouches().statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.closeGuide() }) { Icon(Icons.Default.ArrowBack, "Back") }
-            Column(Modifier.weight(1f)) {
-                Text("TV Guide", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("beIN Sports · live schedule", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        GuideTab()
-    }
-}
-
 @Composable
 fun Root(vm: AppVM) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -302,8 +286,7 @@ fun Root(vm: AppVM) {
     val layout = LocalThemeSpec.current?.layout ?: UiLayout.CLASSIC
     val navItems = listOf(
         Triple("Home", Icons.Default.Home, 0), Triple("Catalog", Icons.Default.VideoLibrary, 1),
-        Triple("Favorites", Icons.Default.Star, 2), Triple("Search", Icons.Default.Search, 3),
-        Triple("Guide", Icons.Default.Event, 4)
+        Triple("Favorites", Icons.Default.Star, 2), Triple("Search", Icons.Default.Search, 3)
     )
     val act = LocalContext.current as? MainActivity
     LaunchedEffect(vm.playing, vm.isPlaying) { act?.refreshPip() }
@@ -345,12 +328,10 @@ fun Root(vm: AppVM) {
                     1 -> CatalogTab(vm)
                     2 -> FavoritesTab(vm)
                     3 -> SearchTab(vm)
-                    4 -> GuideTab()
                 }
             }
         }
 
-        if (vm.guideOpen) GuideScreen(vm)
         vm.openGroup?.let { CategoryScreen(vm, it) }
         if (!vm.minimized) vm.detail?.let { DetailScreen(vm, it) }
         if (vm.showSettings) SettingsScreen(vm, onEdit = { form = it })
@@ -721,22 +702,39 @@ fun ActionRow(title: String, sub: String, onClick: () -> Unit) {
 @Composable
 fun PinDialog(vm: AppVM, close: () -> Unit) {
     var p by remember { mutableStateOf("") }
+    var cur by remember { mutableStateOf("") }
+    var wrongCur by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = close,
         title = { Text(if (vm.pin.isEmpty()) "Set adult PIN" else "Change adult PIN") },
         text = {
-            OutlinedTextField(
-                value = p,
-                onValueChange = { v -> if (v.length <= 4 && v.all { c -> c.isDigit() }) p = v },
-                label = { Text("4-digit PIN (empty removes it)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                visualTransformation = PasswordVisualTransformation()
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Without this, anyone holding the phone could simply remove the PIN.
+                if (vm.pin.isNotEmpty()) OutlinedTextField(
+                    value = cur,
+                    onValueChange = { v -> if (v.length <= 4 && v.all { c -> c.isDigit() }) { cur = v; wrongCur = false } },
+                    label = { Text("Current PIN") },
+                    singleLine = true,
+                    isError = wrongCur,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = PasswordVisualTransformation()
+                )
+                if (wrongCur) Text("Wrong PIN", color = Color(0xFFFF6B6B), fontSize = 13.sp)
+                OutlinedTextField(
+                    value = p,
+                    onValueChange = { v -> if (v.length <= 4 && v.all { c -> c.isDigit() }) p = v },
+                    label = { Text("New 4-digit PIN (empty removes it)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = PasswordVisualTransformation()
+                )
+            }
         },
         confirmButton = {
             Button(onClick = {
-                if (p.isEmpty() || p.length == 4) {
+                if (vm.pin.isNotEmpty() && cur != vm.pin) {
+                    wrongCur = true
+                } else if (p.isEmpty() || p.length == 4) {
                     vm.changePin(p)
                     vm.toast(if (p.isEmpty()) "PIN removed" else "PIN saved")
                     close()
@@ -792,14 +790,15 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
     var pass by remember { mutableStateOf(start.pass) }
     var format by remember { mutableStateOf(start.format) }
     var mac by remember { mutableStateOf(start.mac) }
-    var proxy by remember { mutableStateOf(start.proxy.ifBlank { Stalker.DEFAULT_PROXY }) }
     var menu by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
     val exists = vm.sources.any { it.id == start.id }
 
-    fun build() = Source(start.id, name.trim().ifBlank { url.trim() }, type, url.trim(), user.trim(), pass.trim(), format, mac.trim(), proxy.trim())
+    fun build() = Source(start.id, name.trim().ifBlank { url.trim() }, type, url.trim(), user.trim(), pass.trim(), format, mac.trim(),
+        // The relay is internal: never shown, and the built-in default is stored as blank.
+        start.proxy.trim().takeUnless { it == Stalker.DEFAULT_PROXY }.orEmpty())
 
     AlertDialog(
         onDismissRequest = close,
@@ -813,14 +812,16 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem(text = { Text("Xtream Codes") }, onClick = { type = "xtream"; menu = false })
                         DropdownMenuItem(text = { Text("M3U playlist URL") }, onClick = { type = "m3u"; menu = false })
-                        DropdownMenuItem(text = { Text("Stalker Portal") }, onClick = { type = "stalker"; menu = false })
+                        DropdownMenuItem(text = { Text("Stalker Portal") }, onClick = {
+                            type = "stalker"; menu = false
+                            if (mac.isBlank()) mac = Stalker.randomMac()
+                        })
                     }
                 }
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
                 OutlinedTextField(url, { url = it }, label = { Text(if (type == "m3u") "Playlist URL" else if (type == "stalker") "Portal URL" else "Server URL") }, singleLine = true)
                 if (type == "stalker") {
                     OutlinedTextField(mac, { mac = it }, label = { Text("MAC address") }, singleLine = true)
-                    OutlinedTextField(proxy, { proxy = it }, label = { Text("Cloudflare Cookie proxy URL") }, singleLine = true)
                 }
                 if (type == "xtream") {
                     OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true)

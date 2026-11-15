@@ -89,7 +89,11 @@ object Store {
         val out = mutableListOf<Source>()
         try {
             val a = JSONArray(sp.getString("sources", "[]"))
-            for (i in 0 until a.length()) out.add(Source.from(a.getJSONObject(i)))
+            // One damaged entry must not make every other account disappear.
+            for (i in 0 until a.length()) try {
+                out.add(Source.from(a.getJSONObject(i)))
+            } catch (_: Exception) {
+            }
         } catch (_: Exception) {
         }
         return out

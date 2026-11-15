@@ -126,7 +126,7 @@ var Stalker = (function () {
                 function resolved(c) {
                     var id = genreId(c);
                     if (!id || id === '0' || id === '-1') return '';
-                    return names[id] || (/^\\d+$/.test(id) ? '' : id);
+                    return names[id] || (/^\d+$/.test(id) ? '' : id);
                 }
                 function addRows(rows, title) {
                     toList(rows).forEach(function (c) {
@@ -137,7 +137,7 @@ var Stalker = (function () {
                     });
                 }
 
-                var all = res[1] && (res[1].data || res[1].channels || res[1].items);
+                var all = Array.isArray(res[1]) ? res[1] : (res[1] && (res[1].data || res[1].channels || res[1].items));
                 addRows(all);
                 var needsRecovery = !Object.keys(channels).length ||
                     Object.keys(channels).some(function (key) { return !resolved(channels[key]); });
@@ -154,7 +154,10 @@ var Stalker = (function () {
                                 pageLimit = rows.length && total ? Math.min(MAX_PAGES, Math.ceil(total / rows.length)) : (rows.length ? MAX_PAGES : 1);
                             }
                             if (!rows.length) return Object.keys(collected).map(function (k) { return collected[k]; });
+                            var before = Object.keys(collected).length;
                             rows.forEach(function (c) { collected[keyOf(c)] = c; });
+                            // Some portals ignore "p" and repeat page 1; stop instead of looping.
+                            if (Object.keys(collected).length === before) return Object.keys(collected).map(function (k) { return collected[k]; });
                             return page(p + 1, pageLimit);
                         }).catch(function () {
                             return Object.keys(collected).map(function (k) { return collected[k]; });

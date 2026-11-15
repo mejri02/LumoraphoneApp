@@ -135,11 +135,6 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         else -> "Fit to screen"
     }
 
-    /** Opens the TV guide as a full-screen overlay (used by the Neon home layout). */
-    var guideOpen by mutableStateOf(false)
-    fun openGuide() { guideOpen = true }
-    fun closeGuide() { guideOpen = false }
-
     /** Last searches, newest first, stored as a single escaped preference string. */
     var recentSearches by mutableStateOf(loadRecentSearches())
         private set
@@ -265,6 +260,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun saveSource(s: Source) {
         val i = sources.indexOfFirst { it.id == s.id }
+        // Cached lists are keyed by credentials; drop the old ones so edits do not leave orphans.
+        if (i >= 0 && sourceCacheKey(sources[i]) != sourceCacheKey(s)) CatalogCache.clearSource(sourceCacheKey(sources[i]))
         if (i >= 0) sources[i] = s else sources.add(s)
         Store.saveSources(sources)
         catalog.clear()
@@ -813,6 +810,25 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun retryPlayback() {
         val req = playing ?: return
+        val s = req.src
+        val item = req.item
+        // Stalker stream links carry a short-lived token, so replaying the old link fails
+        // forever. Ask the portal for a fresh one before retrying.
+        if (s != null && s.type == "stalker" && item != null && !req.url.startsWith("file:")) {
+            releasePlayer()
+            viewModelScope.launch {
+                try {
+                    val fresh = Stalker.resolve(s, item)
+                    val next = req.copy(url = fresh)
+                    playing = next
+                    ensurePlayer(next)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    message = e.message ?: "Could not refresh the stream link"
+                }
+            }
+            return
+        }
         releasePlayer()
         ensurePlayer(req)
     }
@@ -894,7 +910,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun sendSourceToTv(s: Source) {
         val m = JSONObject().put("type", s.type).put("url", s.url).put("user", s.user).put("pass", s.pass)
-            .put("name", s.name).put("format", s.format)
+            .put("name", s.name).put("format", s.format).put("mac", s.mac)
         viewModelScope.launch {
             val ok = TvLink.sendWhenReachable("source", JSONObject().put("source", m))
             message = if (ok) "Source sent to TV" else "Could not reach the TV (same Wi-Fi?)"

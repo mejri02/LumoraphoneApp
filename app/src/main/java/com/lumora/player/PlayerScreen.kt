@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -83,6 +85,8 @@ fun PlayerPane(
     var hint by remember { mutableStateOf("") }
     var showSubtitles by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
+    var showAudio by remember { mutableStateOf(false) }
+    var audioTick by remember { mutableIntStateOf(0) }
     var subtitleFile by remember(req.url) { mutableStateOf<File?>(null) }
     var subtitleOffset by remember(req.url) { mutableIntStateOf(0) }
     var subtitleStatus by remember { mutableStateOf("") }
@@ -273,6 +277,7 @@ fun PlayerPane(
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                     ) { Text(vm.speedLabel(), color = Color.White, fontSize = 13.sp) }
+                    CtrlBtn(Icons.Default.Audiotrack, "Audio track", 40) { showAudio = true; show = true }
                     if (!live) CtrlBtn(Icons.Default.Subtitles, "Subtitles", 40) { showSubtitles = true; show = true }
                     IconButton(onClick = { showSleep = true; show = true }, modifier = Modifier.size(40.dp)) {
                         Icon(
@@ -289,6 +294,43 @@ fun PlayerPane(
                     CtrlBtn(if (full) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, "Fullscreen", 40) { onToggleFull() }
                 }
             }
+        }
+
+        if (showAudio) {
+            // audioTick is read so the list (and the selected mark) refreshes after a choice.
+            val tick2 = audioTick
+            val audioGroups = exo.currentTracks.groups.filter { g -> g.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
+            AlertDialog(
+                onDismissRequest = { showAudio = false },
+                title = { Text("Audio track") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        var n = 0
+                        audioGroups.forEach { g ->
+                            for (i in 0 until g.length) {
+                                if (!g.isTrackSupported(i)) continue
+                                n++
+                                val label = audioLabel(g.getTrackFormat(i), n)
+                                val on = g.isTrackSelected(i)
+                                TextButton(
+                                    onClick = {
+                                        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                                            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, false)
+                                            .setOverrideForType(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, i))
+                                            .build()
+                                        audioTick = tick2 + 1
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text((if (on) "✓  " else "     ") + label, Modifier.fillMaxWidth(), color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                        }
+                        if (n == 0) Text("No audio tracks to choose from yet. This stream has a single track.", style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showAudio = false }) { Text("Close") } }
+            )
         }
 
         if (showSleep) AlertDialog(
@@ -336,6 +378,15 @@ fun PlayerPane(
             confirmButton = { TextButton(onClick = { showSubtitles = false }) { Text("Done") } }
         )
     }
+}
+
+/** "English · 6ch", "Arabic", or "Track 2" when the stream does not name its audio tracks. */
+private fun audioLabel(f: androidx.media3.common.Format, n: Int): String {
+    val code = f.language.orEmpty()
+    val lang = if (code.isNotBlank() && code != "und") java.util.Locale(code).displayLanguage.ifBlank { code } else ""
+    val name = f.label.orEmpty().ifBlank { lang }.ifBlank { "Track $n" }
+    val ch = if (f.channelCount > 0) " · ${f.channelCount}ch" else ""
+    return name + ch
 }
 
 private fun applySubtitleFile(player: androidx.media3.exoplayer.ExoPlayer, videoUrl: String, original: File, offsetMs: Int) {

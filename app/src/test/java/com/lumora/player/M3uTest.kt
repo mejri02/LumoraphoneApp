@@ -44,4 +44,29 @@ class M3uTest {
         assertTrue(vod.isEmpty())
         assertTrue(series.isEmpty())
     }
+
+    @Test fun apostropheInsideQuotedAttributeKeepsTheTitle() {
+        val input = """
+            #EXTM3U
+            #EXTINF:-1 tvg-name="Kid's TV" group-title="Kids",Kids Channel
+            https://example.com/live/kids.m3u8
+        """.trimIndent()
+        val (live, _, _) = M3u.parse(input, "t")
+        assertEquals(1, live.size)
+        assertEquals("Kids Channel", live[0].name)
+        assertEquals("Kids", live[0].group)
+    }
+
+    @Test fun twentyFourSevenChannelsStayLive() {
+        val input = """
+            #EXTM3U
+            #EXTINF:-1,Comedy 24x7
+            https://example.com/live/comedy.m3u8
+            #EXTINF:-1,Show 2x05
+            https://example.com/live/show.m3u8
+        """.trimIndent()
+        val (live, vod, _) = M3u.parse(input, "t")
+        assertEquals(listOf("Comedy 24x7"), live.map { it.name })
+        assertEquals(listOf("Show 2x05"), vod.map { it.name })
+    }
 }

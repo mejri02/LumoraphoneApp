@@ -14,7 +14,8 @@ object M3u {
     private val SERIES_PATH = Regex("""/(series|serie|shows?)/""", RegexOption.IGNORE_CASE)
     private val MOVIE_PATH = Regex("""/(movie|movies|vod|films?)/""", RegexOption.IGNORE_CASE)
     private val EPISODE_NAME = Regex("""(?i)\bS\d{1,2}\s*[._ ]?E\d{1,3}\b""")
-    private val EPISODE_ALT = Regex("""(?i)\b\d{1,2}x\d{1,3}\b""")
+    // "24x7" is a very common channel-name suffix, not season 24 episode 7.
+    private val EPISODE_ALT = Regex("""(?i)\b(?!24x7\b)\d{1,2}x\d{1,3}\b""")
     private val HEADER_SUFFIX = Regex("""\|[A-Za-z-]+=""")
 
     fun parse(text: String, srcId: String): Triple<List<Item>, List<Item>, List<Item>> =
@@ -120,13 +121,15 @@ object M3u {
     private fun splitExtInf(line: String): Pair<String, String> {
         var body = line.substringAfter(':', "")
         body = body.removePrefix("-1").removePrefix("0").removePrefix("1")
-        var quoted = false
+        // Only the quote character that opened a value can close it, so an apostrophe inside
+        // tvg-name="Kid's TV" no longer swallows the comma that separates the title.
+        var quote = '\u0000'
         for (i in body.indices) {
-            when (body[i]) {
-                '"', '\'' -> quoted = !quoted
-                ',' -> if (!quoted) {
-                    return body.substring(0, i) to body.substring(i + 1).trim().trim('"', '\'').trim()
-                }
+            val c = body[i]
+            when {
+                quote != '\u0000' -> if (c == quote) quote = '\u0000'
+                c == '"' || c == '\'' -> quote = c
+                c == ',' -> return body.substring(0, i) to body.substring(i + 1).trim().trim('"', '\'').trim()
             }
         }
         return body to ""

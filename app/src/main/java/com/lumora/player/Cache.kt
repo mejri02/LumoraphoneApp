@@ -12,7 +12,7 @@ import java.security.MessageDigest
  * so a crash mid-write can never leave a half list behind.
  */
 object CatalogCache {
-    private const val HEADER = "#lumora-catalog-v2"
+    private const val HEADER = "#lumora-catalog-v3"
     private var dir: File? = null
 
     fun init(c: Context) {
@@ -56,7 +56,7 @@ object CatalogCache {
                         listOf(
                             clean(it.id), clean(it.name), clean(it.group), clean(it.logo), it.kind, clean(it.ext),
                             if (it.url == it.id) "@" else clean(it.url), it.srcId, it.season.toString(), it.num.toString(),
-                            it.added.toString(), it.rating.toString().replace(',', '.')
+                            it.added.toString(), it.rating.toString().replace(',', '.'), clean(it.cmd)
                         ).joinToString("\t")
                     )
                     w.newLine()
@@ -76,8 +76,13 @@ object CatalogCache {
         if (!f.exists() || f.length() == 0L) return@withContext null
         try {
             val out = ArrayList<Item>()
+            var valid = true
             f.bufferedReader().useLines { lines ->
+                var first = true
                 for (line in lines) {
+                    // Older cache files did not store the Stalker "cmd" link, so channels loaded from
+                    // them could not be played. Treat them as missing so the list is fetched again.
+                    if (first) { first = false; if (line != HEADER) { valid = false; break } }
                     if (line.isBlank() || line.startsWith("#")) continue
                     val p = line.split('\t')
                     if (p.size < 12) continue
@@ -86,14 +91,15 @@ object CatalogCache {
                         Item(
                             id, p[1], p[2], p[3], p[4], p[5], if (p[6] == "@") id else p[6], p[7],
                             p[8].toIntOrNull() ?: 0, p[9].toIntOrNull() ?: 0,
-                            p[10].toLongOrNull() ?: 0L, p[11].replace(',', '.').toDoubleOrNull() ?: 0.0
+                            p[10].toLongOrNull() ?: 0L, p[11].replace(',', '.').toDoubleOrNull() ?: 0.0,
+                            cmd = p.getOrElse(12) { "" }
                         )
                     )
                 }
             }
             // An empty but valid file means "this account has no titles of that kind"; it must not
             // force a network refresh on every visit.
-            out
+            if (valid) out else null
         } catch (_: Exception) {
             null
         }

@@ -7,7 +7,7 @@ Stalker portal or M3U/M3U8 playlist and watch live TV, movies and series.
 Highlights
 - 13 themes, including the new Lumore Aurora, Lumore Cinema and Lumore Neon layouts.
 - Sleep timer, video scaling (Fit/Zoom/Stretch) and subtitle loading with sync.
-- TV Guide with NOW/NEXT programmes, recent searches and indexed global search.
+- Recent searches and indexed global search.
 - Stalker portal support and a LibVLC fallback for RTSP/RTMP/UDP streams.
 - Offline downloads with pause/resume, Wi-Fi-only mode and per-source favorites/progress.
 - JSON backup and restore. All data stays on your device.

@@ -35,3 +35,23 @@ ANDROID v1.2.0
 - Settings: accent color choice, downloads list.
 - Source Login button only saves after a successful check; errors are shown (wrong password, not an Xtream server, account expired, etc.).
 - New color palette.
+
+ANDROID v1.8.2 (fixes)
+- Stalker: categories now load (genre/category replies that are bare arrays were rejected), so channels, movies and series are no longer all "Uncategorized".
+- Stalker: the relay/proxy field is hidden from the source form; MAC is normalised on every request; retry fetches a fresh stream link; paging no longer loops on portals that ignore the page number.
+- Saved lists keep the Stalker stream link (older cache files are refreshed once).
+- M3U: apostrophes in attributes no longer swallow the channel title; "24x7" channels stay Live.
+- Xtream: boolean values in provider JSON no longer abort the catalog load.
+- Editing a source no longer leaves orphaned cache files; one damaged saved source no longer hides all others.
+- Send-to-TV now includes the Stalker MAC address.
+- Player: new audio-track picker.
+
+ANDROID v1.8.3
+- Removed the TV Guide (tab, Neon shortcut, Guide.kt).
+- Fixed possible crash from duplicate titles in home rails and search results.
+- Home screen no longer re-sorts the whole catalog on every redraw.
+
+ANDROID v1.8.4
+- Parental control: changing or removing the adult PIN now requires the current PIN.
+- Parental control: "All titles" lists and the home screen no longer show locked adult categories.
+- New Stalker sources are prefilled with a random 00:1A:79 MAC address.

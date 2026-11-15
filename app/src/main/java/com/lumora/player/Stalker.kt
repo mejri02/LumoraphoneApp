@@ -6,13 +6,13 @@ import java.io.IOException
 import java.net.URLEncoder
 
 /**
- * Stalker/MAG portal client. The Cloudflare worker is required because Android
- * browsers/network stacks cannot reliably send the portal's Cookie header through
- * some reverse proxies. It receives the target URL (u), Cookie (c), and token (a).
+ * Stalker/MAG portal client. Requests go through a small relay that forwards the portal's
+ * Cookie header, which Android network stacks cannot reliably send through some reverse
+ * proxies. The relay receives the target URL (u), Cookie (c), and token (a).
  */
 object Stalker {
     const val DEFAULT_PROXY = "https://lumora-proxy.soso1236u.workers.dev/"
-    private val tokens = HashMap<String, String>()
+    private val tokens = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private fun enc(v: String) = URLEncoder.encode(v, "UTF-8")
     private fun endpoint(s: Source): String {
@@ -21,38 +21,59 @@ object Stalker {
     }
     private fun proxy(s: Source) = s.proxy.trim().ifBlank { DEFAULT_PROXY }.let { if (it.endsWith("/")) it else "$it/" }
 
+    /** Accepts 00-1a-79-.., 001A79.. or 00:1A:79:.. and returns the upper-case colon form. */
+    fun normalizeMac(raw: String): String = raw.trim().uppercase().replace('-', ':').let { value ->
+        if (Regex("^[0-9A-F]{12}$").matches(value)) value.chunked(2).joinToString(":") else value
+    }
+
+    /** Random MAC in the 00:1A:79 range used by MAG boxes, to prefill new Stalker sources. */
+    fun randomMac(): String {
+        val r = java.util.Random()
+        return "00:1A:79:" + (1..3).joinToString(":") { "%02X".format(r.nextInt(256)) }
+    }
+
+    /** A session belongs to one portal + MAC, so editing either never reuses an old token. */
+    private fun tokenKey(s: Source) = "${s.id}|${s.url.trim().trimEnd('/')}|${normalizeMac(s.mac)}"
+
     private suspend fun call(s: Source, params: Map<String, String>, token: String = ""): JSONObject {
         val query = params.entries.joinToString("&") { enc(it.key) + "=" + enc(it.value) }
         val target = endpoint(s) + "?" + query + "&JsHttpRequest=1-xml"
-        val cookie = "mac=${s.mac}; stb_lang=en; timezone=Europe/Paris"
+        // Use the normalised MAC for every call (not only the handshake), otherwise a MAC typed
+        // in lower case or with dashes logs in fine and then fails every later request.
+        val cookie = "mac=${normalizeMac(s.mac)}; stb_lang=en; timezone=Europe/Paris"
         val proxied = proxy(s) + "?u=" + enc(target) + "&c=" + enc(cookie) + "&a=" + enc(token)
         val raw = Net.text(proxied, 60)
-        val root = try { JSONObject(raw) } catch (_: Exception) { throw IOException("Stalker proxy returned an invalid response") }
-        return root.optJSONObject("js") ?: throw IOException(root.optString("error").ifBlank { "Stalker portal returned no data" })
+        val root = try { JSONObject(raw) } catch (_: Exception) { throw IOException("Stalker portal returned an invalid response") }
+        // Portals disagree on the shape of "js": an object ({"total_items":..,"data":[..]}) for
+        // lists and handshakes, but a bare array for get_genres / get_categories. Wrap arrays so
+        // callers always see an object; dropping them made every channel "Uncategorized".
+        return when (val js = root.opt("js")) {
+            is JSONObject -> js
+            is JSONArray -> JSONObject().put("data", js)
+            else -> throw IOException(root.optString("error").ifBlank { "Stalker portal returned no data" })
+        }
     }
 
     suspend fun login(s: Source) {
         if (s.url.isBlank()) throw IOException("Enter the Stalker portal URL")
-        val mac = s.mac.trim().uppercase().replace('-', ':').let { value ->
-            if (Regex("^[0-9A-F]{12}$").matches(value)) value.chunked(2).joinToString(":") else value
-        }
+        val mac = normalizeMac(s.mac)
         if (!Regex("^([0-9A-F]{2}:){5}[0-9A-F]{2}$").matches(mac)) {
             throw IOException("MAC must look like 00:1A:79:XX:XX:XX")
         }
-        val normalized = if (mac == s.mac) s else s.copy(mac = mac)
-        tokens[s.id]?.let { return }
-        val handshake = call(normalized, mapOf("type" to "stb", "action" to "handshake", "token" to ""))
+        val key = tokenKey(s)
+        if (tokens.containsKey(key)) return
+        val handshake = call(s, mapOf("type" to "stb", "action" to "handshake", "token" to ""))
         val token = handshake.optString("token")
         if (token.isBlank()) throw IOException("Stalker handshake failed. Check portal URL and MAC address.")
-        call(normalized, mapOf("type" to "stb", "action" to "get_profile", "hd" to "1", "stb_lang" to "en", "timezone" to "Europe/Paris"), token)
-        tokens[s.id] = token
+        call(s, mapOf("type" to "stb", "action" to "get_profile", "hd" to "1", "stb_lang" to "en", "timezone" to "Europe/Paris"), token)
+        tokens[key] = token
     }
 
     private suspend fun <T> session(s: Source, block: suspend (String) -> T): T {
         login(s)
-        val token = tokens[s.id] ?: throw IOException("Stalker session expired")
+        val token = tokens[tokenKey(s)] ?: throw IOException("Stalker session expired")
         return try { block(token) } catch (e: Exception) {
-            tokens.remove(s.id)
+            tokens.remove(tokenKey(s))
             throw e
         }
     }
@@ -165,8 +186,10 @@ object Stalker {
                         } else if (pageRows.isNotEmpty()) 400 else 1
                     }
                     if (pageRows.isEmpty()) break
+                    val before = recovered.size
                     pageRows.forEach { recovered.putIfAbsent(channelKey(it), it) }
-                    if (pageRows.size < 1) break
+                    // Some portals ignore "p" and repeat page 1; stop instead of looping 400 times.
+                    if (recovered.size == before) break
                     page++
                 }
                 return recovered.values.toList()
@@ -217,8 +240,8 @@ object Stalker {
             }
         } else {
             val type = if (kind == "vod") "vod" else "series"
-            val cats = runCatching { list(call(s, mapOf("type" to type, "action" to "get_categories"), token)) }.getOrDefault(emptyList())
-            val names = cats.associate { it.optString("id") to it.optString("title") }
+            val cats = runCatching { rows(call(s, mapOf("type" to type, "action" to "get_categories"), token)) }.getOrDefault(emptyList())
+            val names = cats.associate { genreId(it) to genreTitle(it) }
             val out = ArrayList<Item>()
             var page = 1
             var pages = 1

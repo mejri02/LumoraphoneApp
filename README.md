@@ -22,7 +22,6 @@ or distribute any channels, movies or subscriptions.
   in total. Existing themes are unchanged.
 - **Sleep timer** in the player (15 min – 2 h) with a live countdown.
 - **Video scaling** — Fit / Zoom / Stretch, remembered between sessions.
-- **TV Guide** screen with beIN Sports NOW/NEXT programmes and channel search.
 - **Recent searches** and a faster indexed search across live, movies and series.
 - **Stalker portal support** (MAC-based portals) and **LibVLC fallback** for RTMP/UDP/RTP streams
   that ExoPlayer cannot open.
@@ -33,7 +32,7 @@ or distribute any channels, movies or subscriptions.
 ## Features
 
 **Sources**
-- M3U / M3U8 playlists by URL, Xtream Codes accounts, and Stalker portals (MAC address + proxy).
+- M3U / M3U8 playlists by URL, Xtream Codes accounts, and Stalker portals (MAC address).
 - Multiple sources with one active account at a time.
 - Human-readable login errors: wrong password, expired account, DNS failure, timeout, SSL.
 
@@ -107,8 +106,8 @@ gradle :app:assembleRelease
 
 ## Privacy
 
-Lumore only talks to the IPTV server you configure and (when you open the guide) to the public EPG
-XML source. No telemetry, no ads, no third-party analytics. Playlists and credentials stay in the
+Lumore only talks to the IPTV server you configure (and, for Stalker portals, its
+relay). No telemetry, no ads, no third-party analytics. Playlists and credentials stay in the
 app's private storage.
 
 ## Credits

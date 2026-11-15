@@ -105,6 +105,7 @@ object Xtream {
                         into[k] = first.trim()
                     }
                     JsonToken.BEGIN_OBJECT -> r.skipValue()
+                    JsonToken.BOOLEAN -> into[k] = r.nextBoolean().toString()
                     else -> into[k] = r.nextString().trim()
                 }
             } else r.skipValue()
