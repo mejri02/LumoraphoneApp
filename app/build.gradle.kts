@@ -71,6 +71,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-rtsp:1.3.1")
     implementation("androidx.media3:media3-exoplayer-smoothstreaming:1.3.1")
     implementation("androidx.media3:media3-ui:1.3.1")
+    implementation("androidx.media3:media3-effect:1.3.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.3.1")
     // LibVLC fallback for legacy IPTV transports not supported by Media3.
     implementation("org.videolan.android:libvlc-all:3.7.7") {

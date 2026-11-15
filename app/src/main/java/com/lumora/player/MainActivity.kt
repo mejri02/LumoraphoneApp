@@ -485,6 +485,7 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
             if (playOpen) item { SwitchRow("Resume where I stopped", vm.resumeOn) { v -> vm.setResume(v) } }
             if (playOpen) item { SwitchRow("Play next episode automatically", vm.autoNext) { v -> vm.changeAutoNext(v) } }
             if (playOpen) item { SwitchRow("Keep the screen on while playing", vm.keepOn) { v -> vm.changeKeepOn(v) } }
+            if (playOpen) item { SwitchRow("Enhance video in the player (uses more battery)", vm.enhanceOn) { v -> vm.changeEnhance(v) } }
             if (playOpen) item { SwitchRow("Play on TV when it is connected", vm.castOn) { v -> vm.changeCastOn(v) } }
             if (playOpen) item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

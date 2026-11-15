@@ -19,6 +19,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.effect.Contrast
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -133,6 +134,24 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         "zoom" -> "Zoom to fill"
         "fill" -> "Stretch"
         else -> "Fit to screen"
+    }
+
+    /** Light on-device enhancement (contrast boost via a GL effect). Off by default. */
+    var enhanceOn by mutableStateOf(Store.getBool("enhance", false))
+        private set
+
+    fun changeEnhance(v: Boolean) {
+        enhanceOn = v
+        Store.putBool("enhance", v)
+        exo?.let { applyEnhance(it) }
+    }
+
+    fun toggleEnhance() = changeEnhance(!enhanceOn)
+
+    fun applyEnhance(p: ExoPlayer) {
+        p.setVideoEffects(
+            if (enhanceOn) listOf<androidx.media3.common.Effect>(Contrast(0.1f)) else emptyList()
+        )
     }
 
     /** Last searches, newest first, stored as a single escaped preference string. */
@@ -714,6 +733,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         p.playWhenReady = true
         p.prepare()
         exo = p
+        applyEnhance(p)
 
         // Some IPTV servers silently stop sending data without raising a player error.
         // Watch live playback for a prolonged stall and reconnect automatically.
