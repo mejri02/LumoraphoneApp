@@ -29,13 +29,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK packages
         run: |
+          set -euo pipefail
+          echo "ANDROID_HOME=$ANDROID_HOME"
           yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Set up Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
@@ -72,8 +71,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
           cp "$APK" "$RUNNER_TEMP/Lumora-latest.apk"
 
-      # Upload directly to a GitHub Release. No Actions artifact is created,
-      # so this does not consume the repository's Actions artifact storage.
+      # Publish directly to a GitHub Release, not Actions artifact storage.
       - name: Publish APK to rolling GitHub Release
         uses: softprops/action-gh-release@v3
         with:
