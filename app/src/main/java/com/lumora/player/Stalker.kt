@@ -141,29 +141,62 @@ object Stalker {
                 return names[raw] ?: raw.takeIf { !it.all(Char::isDigit) }.orEmpty()
             }
 
-            // When the global channel list has no usable genre metadata, query each
-            // genre directly. This recovers category membership from portals that only
-            // attach it to get_ordered_list responses.
-            val needsGenreRecovery = channelsByKey.isEmpty() ||
-                channelsByKey.values.any { resolvedGenre(it).isBlank() }
-            if (needsGenreRecovery && genres.isNotEmpty()) {
-                genres.forEach { genre ->
-                    val id = genreId(genre)
-                    val title = genreTitle(genre)
-                    if (id.isBlank() || title.isBlank()) return@forEach
-                    val categoryResponse = runCatching {
+            // Recover category membership from get_ordered_list. Stalker portals
+            // paginate this endpoint, so fetch every page rather than silently losing
+            // channels after the first 14-50 rows.
+            suspend fun fetchGenrePages(id: String): List<JSONObject> {
+                val recovered = LinkedHashMap<String, JSONObject>()
+                var page = 1
+                var pageLimit = 1
+                while (page <= pageLimit && page <= 400) {
+                    val response = runCatching {
                         call(s, mapOf(
                             "type" to "itv",
                             "action" to "get_ordered_list",
                             "genre" to id,
-                            "p" to "1"
+                            "p" to page.toString()
                         ), token)
-                    }.getOrNull() ?: return@forEach
-                    rows(categoryResponse).forEach { channel ->
+                    }.getOrNull() ?: break
+                    val pageRows = rows(response)
+                    if (page == 1) {
+                        val total = response.optInt("total_items", 0)
+                        pageLimit = if (total > 0 && pageRows.isNotEmpty()) {
+                            ((total + pageRows.size - 1) / pageRows.size).coerceAtMost(400)
+                        } else if (pageRows.isNotEmpty()) 400 else 1
+                    }
+                    if (pageRows.isEmpty()) break
+                    pageRows.forEach { recovered.putIfAbsent(channelKey(it), it) }
+                    if (pageRows.size < 1) break
+                    page++
+                }
+                return recovered.values.toList()
+            }
+
+            val needsGenreRecovery = channelsByKey.isEmpty() ||
+                channelsByKey.values.any { resolvedGenre(it).isBlank() }
+            if (needsGenreRecovery && genres.isNotEmpty()) {
+                genres.forEach { genre ->
+                    val id = genreId(genre).trim()
+                    val title = genreTitle(genre).trim()
+                    // '*' is the portal's synthetic "All" bucket, not a real category.
+                    if (id.isBlank() || id == "*" || title.isBlank() || title.equals("All", true)) return@forEach
+                    fetchGenrePages(id).forEach { channel ->
                         val key = channelKey(channel)
                         channelsByKey.putIfAbsent(key, channel)
-                        assignedGenres[key] = title
+                        if (resolvedGenre(channel).isBlank()) assignedGenres.putIfAbsent(key, title)
                     }
+                }
+            }
+
+            // If get_genres is unavailable (or the global channel list is empty),
+            // sweep the all-channel listing as a fallback. Some portals include a
+            // readable genre/category title directly on each channel row.
+            if (genres.isEmpty() || channelsByKey.isEmpty()) {
+                fetchGenrePages("*").forEach { channel ->
+                    val key = channelKey(channel)
+                    channelsByKey.putIfAbsent(key, channel)
+                    val directTitle = field(channel, "tv_genre_name", "genre_name", "genre_title", "category_name", "category_title")
+                    if (directTitle.isNotBlank()) assignedGenres.putIfAbsent(key, directTitle)
                 }
             }
 
