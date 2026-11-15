@@ -135,6 +135,24 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         else -> "Fit to screen"
     }
 
+    /** Sharpening filter (GPU unsharp mask). Off by default. */
+    var enhanceOn by mutableStateOf(Store.getBool("enhance", false))
+        private set
+
+    fun changeEnhance(v: Boolean) {
+        enhanceOn = v
+        Store.putBool("enhance", v)
+        exo?.let { applyEnhance(it) }
+    }
+
+    fun toggleEnhance() = changeEnhance(!enhanceOn)
+
+    fun applyEnhance(p: ExoPlayer) {
+        p.setVideoEffects(
+            if (enhanceOn) listOf<androidx.media3.common.Effect>(SharpenEffect()) else emptyList()
+        )
+    }
+
     /** Last searches, newest first, stored as a single escaped preference string. */
     var recentSearches by mutableStateOf(loadRecentSearches())
         private set
@@ -714,6 +732,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         p.playWhenReady = true
         p.prepare()
         exo = p
+        // Only touch the video pipeline when the user enabled the option.
+        if (enhanceOn) applyEnhance(p)
 
         // Some IPTV servers silently stop sending data without raising a player error.
         // Watch live playback for a prolonged stall and reconnect automatically.
