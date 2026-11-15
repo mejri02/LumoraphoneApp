@@ -300,20 +300,6 @@ fun PlayerPane(
                             modifier = Modifier.size(25.dp)
                         )
                     }
-                    IconButton(
-                        onClick = {
-                            vm.toggleEnhance()
-                            hint = if (vm.enhanceOn) "Enhance on" else "Enhance off"
-                            tick++
-                        },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.AutoFixHigh, "Enhance",
-                            tint = if (vm.enhanceOn) MaterialTheme.colorScheme.primary else Color.White,
-                            modifier = Modifier.size(25.dp)
-                        )
-                    }
                     CtrlBtn(Icons.Default.AspectRatio, "Aspect", 40) {
                         vm.cycleAspect()
                         hint = vm.aspectLabel()
