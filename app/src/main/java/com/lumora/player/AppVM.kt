@@ -9,6 +9,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Environment
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -20,7 +21,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +75,25 @@ private fun friendlyPlaybackError(error: PlaybackException): String {
     }
 }
 
+private fun decoderSelector(preferHardware: Boolean): MediaCodecSelector =
+    object : MediaCodecSelector {
+        override fun getDecoderInfos(
+            mimeType: String,
+            requiresSecureDecoder: Boolean,
+            requiresTunnelingDecoder: Boolean
+        ): List<MediaCodecInfo> {
+            val infos = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                mimeType, requiresSecureDecoder, requiresTunnelingDecoder
+            )
+            if (!mimeType.startsWith("video/")) return infos
+            return if (preferHardware) {
+                infos.sortedByDescending { it.hardwareAccelerated }
+            } else {
+                infos.sortedBy { it.hardwareAccelerated }
+            }
+        }
+    }
+
 class AppVM(app: Application) : AndroidViewModel(app) {
     val sources = mutableStateListOf<Source>()
     val favs = mutableStateListOf<Item>()
@@ -115,6 +138,16 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     var gridSize by mutableStateOf(Store.getString("grid", "1").toIntOrNull()?.coerceIn(0, 2) ?: 1)
     var wifiOnly by mutableStateOf(Store.getBool("wifiOnly", false))
     var speed by mutableStateOf(Store.getString("speed", "1").toFloatOrNull()?.coerceIn(0.5f, 2f) ?: 1f)
+    var smartDecoderOn by mutableStateOf(Store.getBool("smartDecoderOn", true))
+        private set
+    var playlistEditorOn by mutableStateOf(Store.getBool("playlistEditorOn", true))
+        private set
+    var autoFailoverOn by mutableStateOf(Store.getBool("autoFailoverOn", true))
+        private set
+    var mergeFavoritesOn by mutableStateOf(Store.getBool("mergeFavoritesOn", false))
+        private set
+    var showPlaylistEditor by mutableStateOf(false)
+    private var customizationVersion by mutableIntStateOf(0)
 
     // ---------- new 1.8 UI options ----------
     /** fit | zoom | fill — remembered between sessions. */
@@ -126,6 +159,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             "zoom" -> "fill"
             else -> "fit"
         }
+        Store.putString("aspect", aspectMode)
+    }
+
+    fun changeAspect(mode: String) {
+        aspectMode = if (mode == "zoom" || mode == "fill") mode else "fit"
         Store.putString("aspect", aspectMode)
     }
 
@@ -209,6 +247,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     private var playerRetries = 0
     private var liveAutoRetryCount = 0
     private var liveFormatFallbackUsed = false
+    private var failoverInProgress = false
+    private val triedLiveVariants = linkedSetOf<String>()
     private var resumeAt = 0L
     private var resumed = false
 
@@ -226,6 +266,89 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun src(): Source? = sources.firstOrNull { it.id == activeSrc } ?: sources.firstOrNull()
     fun srcOf(id: String): Source? = sources.firstOrNull { it.id == id }
+
+    fun displayItem(item: Item): Item {
+        @Suppress("UNUSED_VARIABLE") val refresh = customizationVersion
+        if (!playlistEditorOn) return item
+        return Store.renamedItem(item)?.let { item.copy(name = it) } ?: item
+    }
+
+    fun isCategoryHidden(kind: String, group: String, srcId: String = activeSrc): Boolean {
+        @Suppress("UNUSED_VARIABLE") val refresh = customizationVersion
+        return playlistEditorOn && Store.hiddenGroups(srcId, kind).contains(group)
+    }
+
+    fun isItemVisible(item: Item): Boolean = !isCategoryHidden(item.kind, item.group, item.srcId)
+
+    fun visibleItems(kind: String): List<Item> {
+        @Suppress("UNUSED_VARIABLE") val refresh = customizationVersion
+        return catalog[kind].orEmpty().filter(::isItemVisible).map(::displayItem)
+    }
+
+    /** The Favorites screen can optionally combine the independent lists from all saved sources. */
+    fun favoriteItems(): List<Item> {
+        @Suppress("UNUSED_VARIABLE") val refresh = customizationVersion
+        val list = if (playlistEditorOn && mergeFavoritesOn) {
+            sources.flatMap { Store.favsFor(it.id) }
+        } else {
+            favs.toList()
+        }
+        return list.asSequence().distinctBy { it.key }.filter(::isItemVisible).map(::displayItem).toList()
+    }
+
+    fun setSmartDecoder(enabled: Boolean) {
+        smartDecoderOn = enabled
+        Store.putBool("smartDecoderOn", enabled)
+        val current = playing
+        if (current != null && exo != null) {
+            releasePlayer()
+            ensurePlayer(current)
+        }
+    }
+
+    fun setPlaylistEditor(enabled: Boolean) {
+        playlistEditorOn = enabled
+        Store.putBool("playlistEditorOn", enabled)
+        if (!enabled) showPlaylistEditor = false
+        customizationVersion++
+    }
+
+    fun setAutoFailover(enabled: Boolean) {
+        autoFailoverOn = enabled
+        Store.putBool("autoFailoverOn", enabled)
+    }
+
+    fun setMergeFavorites(enabled: Boolean) {
+        mergeFavoritesOn = enabled
+        Store.putBool("mergeFavoritesOn", enabled)
+        customizationVersion++
+    }
+
+    fun setCategoryHidden(kind: String, group: String, hidden: Boolean) {
+        Store.setGroupHidden(activeSrc, kind, group, hidden)
+        customizationVersion++
+    }
+
+    fun setChannelName(item: Item, name: String) {
+        Store.setItemName(item, name)
+        detail?.takeIf { it.key == item.key }?.let { detail = displayItem(it) }
+        playing?.takeIf { it.item?.key == item.key }?.let { req ->
+            playing = req.copy(title = name.trim().ifBlank { item.name }, item = displayItem(item))
+        }
+        customizationVersion++
+    }
+
+    fun decoderMode(group: String): String = Store.decoderMode(activeSrc, group)
+
+    fun setDecoderMode(group: String, mode: String) {
+        Store.setDecoderMode(activeSrc, group, mode)
+        customizationVersion++
+        val current = playing
+        if (smartDecoderOn && current?.src?.id == activeSrc && current.item?.group == group && exo != null) {
+            releasePlayer()
+            ensurePlayer(current)
+        }
+    }
 
     fun toast(m: String) {
         message = m
@@ -474,17 +597,20 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             val i = list.indexOfFirst { f -> f.key == it.key }
             if (i >= 0) list.removeAt(i) else list.add(0, it)
             Store.saveFavsFor(it.srcId, list)
+            customizationVersion++
             return
         }
         val i = favs.indexOfFirst { f -> f.key == it.key }
         if (i >= 0) favs.removeAt(i) else favs.add(0, it)
         Store.saveFavsFor(activeSrc, favs)
+        customizationVersion++
     }
 
     // ---------- playback ----------
     /** Opens the detail page. Movies / episodes show Play; channels start immediately; series show seasons + episodes. */
     fun open(it: Item, auto: Boolean = false) {
-        val s = srcOf(it.srcId) ?: src() ?: return
+        val shownItem = displayItem(it)
+        val s = srcOf(shownItem.srcId) ?: src() ?: return
         detailJob?.cancel()
         releasePlayer()
         playing = null
@@ -494,36 +620,37 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         episodes = emptyList()
         episodesLoading = false
         playList = emptyList()
-        when (it.kind) {
+        when (shownItem.kind) {
             "series" -> {
-                detail = it
-                loadSeries(s, it, null, auto)
+                detail = shownItem
+                loadSeries(s, shownItem, null, auto)
             }
             "ep" -> {
-                if (it.parent.isNotEmpty()) {
-                    val stub = Item(it.parent, it.name.substringBefore(" · "), it.group, it.logo, "series", srcId = it.srcId)
+                if (shownItem.parent.isNotEmpty()) {
+                    val stub = Item(shownItem.parent, shownItem.name.substringBefore(" · "), shownItem.group, shownItem.logo, "series", srcId = shownItem.srcId)
                     detail = stub
-                    loadSeries(s, stub, it, true)
+                    loadSeries(s, stub, shownItem, true)
                 } else {
-                    detail = it
-                    play(it)
+                    detail = shownItem
+                    play(shownItem)
                 }
             }
             "live" -> {
-                detail = it
+                detail = shownItem
                 val all = catalog["live"] ?: emptyList()
-                playList = sortItems(all.filter { x -> x.group == it.group })
-                play(it)
+                playList = sortItems(all.filter { x -> x.group == shownItem.group && isItemVisible(x) }.map(::displayItem))
+                triedLiveVariants.clear()
+                play(shownItem)
             }
             else -> {
-                detail = it
+                detail = shownItem
                 detailJob = viewModelScope.launch {
                     try {
-                        if (s.type == "xtream" && it.url.isEmpty()) meta = Xtream.vodMeta(s, it)
+                        if (s.type == "xtream" && shownItem.url.isEmpty()) meta = Xtream.vodMeta(s, shownItem)
                     } catch (_: Exception) {
                     }
                 }
-                if (auto) play(it)
+                if (auto) play(shownItem)
             }
         }
     }
@@ -564,21 +691,27 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun play(it: Item) {
-        val s = srcOf(it.srcId) ?: src() ?: return
+        val shownItem = displayItem(it)
+        val s = srcOf(shownItem.srcId) ?: src() ?: return
         liveFormatFallbackUsed = false
         liveAutoRetryCount = 0
+        failoverInProgress = false
+        triedLiveVariants.clear()
+        if (shownItem.kind == "live") {
+            triedLiveVariants.add(shownItem.key)
+        }
         bumpView(it)
         if (s.type == "stalker") {
             viewModelScope.launch {
                 try {
-                    val url = Stalker.resolve(s, it)
-                    playOrCast(PlayReq(url, it.name, it.kind, it, s))
+                    val url = Stalker.resolve(s, shownItem)
+                    playOrCast(PlayReq(url, shownItem.name, shownItem.kind, shownItem, s))
                 } catch (e: Exception) {
                     message = e.message ?: "Could not resolve Stalker stream"
                 }
             }
         } else {
-            playOrCast(PlayReq(Xtream.resolve(s, it), it.name, it.kind, it, s))
+            playOrCast(PlayReq(Xtream.resolve(s, shownItem), shownItem.name, shownItem.kind, shownItem, s))
         }
     }
 
@@ -649,7 +782,18 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         releasePlayer()
         val ctx = getApplication<Application>()
         val ds = DefaultDataSource.Factory(ctx, OkHttpDataSource.Factory(Net.client).setUserAgent(Net.UA))
-        val p = ExoPlayer.Builder(ctx).setMediaSourceFactory(DefaultMediaSourceFactory(ds)).build()
+        val mode = if (smartDecoderOn && req.kind == "live") {
+            Store.decoderMode(req.src?.id.orEmpty(), req.item?.group.orEmpty())
+        } else "auto"
+        val renderers = DefaultRenderersFactory(ctx)
+            .setEnableDecoderFallback(smartDecoderOn)
+        when (mode) {
+            "software" -> renderers.setMediaCodecSelector(decoderSelector(preferHardware = false))
+            "hardware" -> renderers.setMediaCodecSelector(decoderSelector(preferHardware = true))
+        }
+        val p = ExoPlayer.Builder(ctx, renderers)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(ds))
+            .build()
         playerUrl = req.url
         playerItem = req.item
         playerKind = req.kind
@@ -705,38 +849,31 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                         return
                     }
                 }
-                // Keep retries asynchronous so the UI thread stays responsive, and show a
-                // useful reason once automatic retries have been exhausted.
-                playerError = friendlyPlaybackError(error)
-                val maxRetries = if (playerKind == "live") 5 else 3
-                if (playerRetries < maxRetries) {
-                    playerRetries++
-                    val wait = (1000L * playerRetries).coerceAtMost(5000L)
+                if (autoFailoverOn && currentReq != null && playerKind == "live" &&
+                    hasUntestedLiveVariants(currentReq) && !failoverInProgress && exo === p
+                ) {
+                    failoverInProgress = true
                     viewModelScope.launch {
-                        delay(wait)
-                        if (exo === p && playerError.isNotEmpty() && p.playWhenReady) try {
-                            playerError = "Reconnecting… ($playerRetries/$maxRetries)"
-                            p.prepare()
-                            p.play()
-                        } catch (_: Exception) {
-                            playerError = "Unable to reconnect. Check your connection and try again."
-                        }
+                        val switched = switchToLiveVariant(currentReq, p)
+                        failoverInProgress = false
+                        if (!switched && exo === p) handlePlaybackFailure(error, p)
                     }
-                } else {
-                    buffering = false
+                    return
                 }
+                handlePlaybackFailure(error, p)
             }
         })
-        p.setPlaybackSpeed(speed)
+        // Live streams have no buffered timeline; non-1x playback often causes repeated stalls.
+        p.setPlaybackSpeed(if (req.kind == "live") 1f else speed)
         p.setMediaItem(MediaItem.fromUri(req.url))
         p.playWhenReady = true
-        p.prepare()
         exo = p
         // Only touch the video pipeline when the user enabled the option.
         if (enhanceOn) applyEnhance(p)
+        p.prepare()
 
         // Some IPTV servers silently stop sending data without raising a player error.
-        // Watch live playback for a prolonged stall and reconnect automatically.
+        // Watch live playback for a prolonged stall and try a lower-quality sibling first.
         if (req.kind == "live") {
             viewModelScope.launch {
                 var lastPosition = -1L
@@ -762,26 +899,38 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                             unchangedSince = System.currentTimeMillis()
                         } else if (unchangedSince == 0L) {
                             unchangedSince = System.currentTimeMillis()
-                        } else if (System.currentTimeMillis() - unchangedSince >= 20000L) {
-                            if (liveAutoRetryCount < 5) {
-                                liveAutoRetryCount++
-                                playerError = "Live stream stopped. Reconnecting… ($liveAutoRetryCount/5)"
-                                buffering = true
-                                delay((1000L * liveAutoRetryCount).coerceAtMost(5000L))
-                                if (exo === p && playing?.url == req.url && p.playWhenReady) {
-                                    try {
-                                        p.prepare()
-                                        p.play()
-                                        lastPosition = p.currentPosition
-                                        unchangedSince = System.currentTimeMillis()
-                                    } catch (_: Exception) {
-                                        playerError = "Live reconnection failed"
+                        } else {
+                            val stalledFor = System.currentTimeMillis() - unchangedSince
+                            if (autoFailoverOn && stalledFor >= 12_000L &&
+                                hasUntestedLiveVariants(playing ?: req) && !failoverInProgress
+                            ) {
+                                val currentReq = playing ?: req
+                                failoverInProgress = true
+                                val switched = switchToLiveVariant(currentReq, p)
+                                failoverInProgress = false
+                                if (switched) break
+                                unchangedSince = System.currentTimeMillis()
+                            } else if (stalledFor >= 20_000L) {
+                                if (liveAutoRetryCount < 5) {
+                                    liveAutoRetryCount++
+                                    playerError = "Live stream stopped. Reconnecting… ($liveAutoRetryCount/5)"
+                                    buffering = true
+                                    delay((1000L * liveAutoRetryCount).coerceAtMost(5000L))
+                                    if (exo === p && playing?.url == req.url && p.playWhenReady) {
+                                        try {
+                                            p.prepare()
+                                            p.play()
+                                            lastPosition = p.currentPosition
+                                            unchangedSince = System.currentTimeMillis()
+                                        } catch (_: Exception) {
+                                            playerError = "Live reconnection failed"
+                                        }
                                     }
+                                } else {
+                                    playerError = "Live stream stopped after 5 reconnection attempts. Tap Retry to try again."
+                                    buffering = false
+                                    break
                                 }
-                            } else {
-                                playerError = "Live stream stopped after 5 reconnection attempts. Tap Retry to try again."
-                                buffering = false
-                                break
                             }
                         }
                     } else {
@@ -790,6 +939,76 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
+        }
+    }
+
+    private fun hasUntestedLiveVariants(req: PlayReq): Boolean {
+        val item = req.item ?: return false
+        if (item.kind != "live") return false
+        val liveItems = catalog["live"].orEmpty()
+        val canonical = liveItems.firstOrNull { it.key == item.key } ?: item
+        return liveVariantCandidates(canonical, liveItems)
+            .any { it.key !in triedLiveVariants && isItemVisible(it) }
+    }
+
+    /** Silently tries lower-resolution siblings in the same source/category. */
+    private suspend fun switchToLiveVariant(req: PlayReq, oldPlayer: ExoPlayer): Boolean {
+        val displayedCurrent = req.item ?: return false
+        val liveItems = catalog["live"].orEmpty()
+        // Use the provider's original title for matching. A playlist-editor rename must not
+        // disable failover or accidentally match a different channel.
+        val current = liveItems.firstOrNull { it.key == displayedCurrent.key } ?: displayedCurrent
+        val source = req.src ?: return false
+        val candidates = liveVariantCandidates(current, liveItems)
+            .filter { it.key !in triedLiveVariants && isItemVisible(it) }
+        for (candidate in candidates) {
+            triedLiveVariants.add(candidate.key)
+            if (exo !== oldPlayer || playing?.item?.key != current.key) return false
+            try {
+                val url = if (source.type == "stalker") Stalker.resolve(source, candidate)
+                else Xtream.resolve(source, candidate)
+                // Resolving a portal stream can suspend for several seconds. Do not let a
+                // stale failover request replace a channel the user selected meanwhile.
+                if (!autoFailoverOn || exo !== oldPlayer ||
+                    playing?.item?.key != displayedCurrent.key || playing?.url != req.url
+                ) return false
+                if (url.isBlank() || url == req.url) continue
+                val shown = displayItem(candidate)
+                val next = req.copy(url = url, title = shown.name, item = shown)
+                detail = shown
+                playing = next
+                releasePlayer()
+                ensurePlayer(next)
+                return true
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+            }
+        }
+        return false
+    }
+
+    private fun handlePlaybackFailure(error: PlaybackException, p: ExoPlayer) {
+        if (exo !== p) return
+        // Keep retries asynchronous so the UI thread stays responsive, and show a
+        // useful reason once automatic retries have been exhausted.
+        playerError = friendlyPlaybackError(error)
+        val maxRetries = if (playerKind == "live") 5 else 3
+        if (playerRetries < maxRetries) {
+            playerRetries++
+            val attempt = playerRetries
+            val wait = (1000L * attempt).coerceAtMost(5000L)
+            viewModelScope.launch {
+                delay(wait)
+                if (exo === p && playerError.isNotEmpty() && p.playWhenReady) try {
+                    playerError = "Reconnecting… ($attempt/$maxRetries)"
+                    p.prepare()
+                    p.play()
+                } catch (_: Exception) {
+                    playerError = "Unable to reconnect. Check your connection and try again."
+                }
+            }
+        } else {
+            buffering = false
         }
     }
 
@@ -961,7 +1180,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         return p?.pos?.takeIf { it > 0 }
     }
 
-    fun continueWatching(): List<Progress> = progress.take(20)
+    fun continueWatching(): List<Progress> = progress.take(20).map { it.copy(item = displayItem(it.item)) }
 
     fun removeProgress(item: Item) {
         if (item.srcId.isBlank()) return
@@ -1297,7 +1516,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         speed = v.coerceIn(0.5f, 2f)
         Store.putString("speed", speed.toString())
         try {
-            exo?.setPlaybackSpeed(speed)
+            if (playerKind != "live") exo?.setPlaybackSpeed(speed)
         } catch (_: Exception) {
         }
     }
@@ -1350,6 +1569,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             .put("keepOn", keepOn)
             .put("grid", gridSize)
             .put("wifiOnly", wifiOnly)
+            .put("smartDecoderOn", smartDecoderOn)
+            .put("playlistEditorOn", playlistEditorOn)
+            .put("autoFailoverOn", autoFailoverOn)
+            .put("mergeFavoritesOn", mergeFavoritesOn)
+            .put("aspect", aspectMode)
             .put("speed", speed.toDouble()))
         return root.toString(2)
     }
@@ -1391,7 +1615,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             changeKeepOn(st.optBoolean("keepOn", keepOn))
             changeGridSize(st.optInt("grid", gridSize))
             changeWifiOnly(st.optBoolean("wifiOnly", wifiOnly))
+            setSmartDecoder(st.optBoolean("smartDecoderOn", smartDecoderOn))
+            setPlaylistEditor(st.optBoolean("playlistEditorOn", playlistEditorOn))
+            setAutoFailover(st.optBoolean("autoFailoverOn", autoFailoverOn))
+            setMergeFavorites(st.optBoolean("mergeFavoritesOn", mergeFavoritesOn))
             changeSpeed(st.optDouble("speed", speed.toDouble()).toFloat())
+            changeAspect(st.optString("aspect", aspectMode))
         }
 
         sources.clear()

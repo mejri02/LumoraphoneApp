@@ -297,4 +297,49 @@ object Store {
     fun putStringNow(k: String, v: String) {
         if (::sp.isInitialized) sp.edit().putString(k, v).commit()
     }
+
+    private fun stableKey(value: String): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8))
+        .take(12).joinToString("") { "%02x".format(it) }
+
+    private fun playlistKey(base: String, srcId: String, kind: String): String =
+        "${base}_${stableKey("$srcId|$kind")}"
+
+    fun hiddenGroups(srcId: String, kind: String): Set<String> {
+        val result = linkedSetOf<String>()
+        try {
+            val a = JSONArray(getString(playlistKey("hiddenGroups", srcId, kind), "[]"))
+            for (i in 0 until a.length()) result.add(a.optString(i))
+        } catch (_: Exception) {
+        }
+        return result
+    }
+
+    fun setGroupHidden(srcId: String, kind: String, group: String, hidden: Boolean) {
+        if (srcId.isBlank()) return
+        val groups = hiddenGroups(srcId, kind).toMutableSet()
+        if (hidden) groups.add(group) else groups.remove(group)
+        putString(playlistKey("hiddenGroups", srcId, kind), JSONArray(groups.toList()).toString())
+    }
+
+    fun renamedItem(item: Item): String? =
+        getString("playlistName_${stableKey(item.key)}").takeIf { it.isNotBlank() }
+
+    fun setItemName(item: Item, name: String) {
+        if (item.srcId.isBlank()) return
+        putString("playlistName_${stableKey(item.key)}", name.trim())
+    }
+
+    fun decoderMode(srcId: String, group: String): String {
+        val key = "decoderMode_${stableKey("$srcId|$group")}"
+        return getString(key, "auto").takeIf { it in setOf("auto", "hardware", "software") } ?: "auto"
+    }
+
+    fun setDecoderMode(srcId: String, group: String, mode: String) {
+        if (srcId.isBlank() || group.isBlank()) return
+        putString(
+            "decoderMode_${stableKey("$srcId|$group")}",
+            mode.takeIf { it in setOf("auto", "hardware", "software") } ?: "auto"
+        )
+    }
 }

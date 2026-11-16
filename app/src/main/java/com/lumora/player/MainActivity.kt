@@ -335,6 +335,7 @@ fun Root(vm: AppVM) {
         vm.openGroup?.let { CategoryScreen(vm, it) }
         if (!vm.minimized) vm.detail?.let { DetailScreen(vm, it) }
         if (vm.showSettings) SettingsScreen(vm, onEdit = { form = it })
+        if (vm.showPlaylistEditor && vm.playlistEditorOn) PlaylistEditorScreen(vm) { vm.showPlaylistEditor = false }
         if (form != null) SourceForm(vm, form!!) { form = null }
         if (castSheet) CastSheet(vm) { castSheet = false }
         if (remoteSheet) RemoteSheet { remoteSheet = false }
@@ -379,6 +380,7 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
     var listsOpen by rememberSaveable { mutableStateOf(false) }
     var browseOpen by rememberSaveable { mutableStateOf(false) }
     var playOpen by rememberSaveable { mutableStateOf(false) }
+    var advancedOpen by rememberSaveable { mutableStateOf(false) }
     var pending by remember { mutableStateOf<ConfirmReq?>(null) }
     val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) vm.backupTo(uri)
@@ -510,6 +512,50 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                         }
                     }
                 }
+            }
+            item {
+                CollapseHeader(
+                    "Advanced performance & customization",
+                    listOf(
+                        if (vm.smartDecoderOn) "decoder on" else "decoder off",
+                        if (vm.autoFailoverOn) "failover on" else "failover off",
+                        if (vm.playlistEditorOn) "editor on" else "editor off"
+                    ).joinToString(" · "),
+                    advancedOpen
+                ) { advancedOpen = !advancedOpen }
+            }
+            if (advancedOpen) item {
+                SwitchRow("Smart hardware/software decoder selection", vm.smartDecoderOn) { vm.setSmartDecoder(it) }
+            }
+            if (advancedOpen) item {
+                Text(
+                    "Uses the preferred decoder first and lets Media3 fall back when it cannot initialize. Per-category preferences are in Playlist editor.",
+                    Modifier.padding(start = 4.dp, end = 4.dp),
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (advancedOpen) item {
+                SwitchRow("Automatic live-channel quality failover", vm.autoFailoverOn) { vm.setAutoFailover(it) }
+            }
+            if (advancedOpen) item {
+                Text(
+                    "After a playback error or a sustained stall, tries a matching lower-quality channel in the same source and category.",
+                    Modifier.padding(start = 4.dp, end = 4.dp),
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (advancedOpen) item {
+                SwitchRow("Enable playlist customization", vm.playlistEditorOn) { vm.setPlaylistEditor(it) }
+            }
+            if (advancedOpen && vm.playlistEditorOn) item {
+                OutlinedButton(onClick = { vm.showPlaylistEditor = true }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Edit, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open playlist editor")
+                }
+            }
+            if (advancedOpen && vm.playlistEditorOn) item {
+                SwitchRow("Combine favorites from all sources", vm.mergeFavoritesOn) { vm.setMergeFavorites(it) }
             }
             item {
                 val cur = themeAt(vm.themeIdx, Color(vm.accentInt())).name

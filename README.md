@@ -11,6 +11,13 @@ Lumore gives you a fast, good-looking interface for your own IPTV service — li
 series from Xtream Codes, a Stalker portal or an M3U/M3U8 playlist. Lumore does not provide, host
 or distribute any channels, movies or subscriptions.
 
+## What is new in 1.8.2
+
+- Advanced decoder selection with per-category hardware/software preferences.
+- Playlist customization to hide categories, rename channels, and combine favorites across sources.
+- Optional automatic fallback to a lower-quality live-stream variant after playback errors or stalls.
+- Removed the TV Guide from the Android app.
+
 ## Highlights in 1.8.1
 
 - **Animated launch screen** — the Lumore mark, word mark and the "Developed by Mejri02" credit
@@ -54,6 +61,11 @@ or distribute any channels, movies or subscriptions.
 - Accent colour, poster size (compact/normal/large) and sort order (count / A–Z, plus
   latest/oldest/rating/name inside categories).
 - Favorites and continue-watching stored **per source**, so accounts never mix.
+
+**5. Advanced performance and technical customization**
+- Smart decoder selection with automatic codec fallback, plus per-category hardware/software decoder preference.
+- Playlist editor: hide categories, rename channels and optionally combine favorites from multiple sources.
+- Optional automatic live-stream failover to a lower-quality version of the same channel after playback errors or a prolonged stall.
 
 **Parental controls**
 - Adult categories can be locked behind a 4-digit PIN.
