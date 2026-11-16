@@ -305,6 +305,66 @@ object Store {
     private fun playlistKey(base: String, srcId: String, kind: String): String =
         "${base}_${stableKey("$srcId|$kind")}"
 
+    /**
+     * Export playlist-editor preferences without exposing the hashed source/item identifiers.
+     * The keys are retained verbatim so they can be restored without needing the playlist loaded.
+     */
+    fun exportPlaylistCustomization(): JSONObject {
+        val hidden = JSONObject()
+        val renamed = JSONObject()
+        if (::sp.isInitialized) {
+            for ((key, value) in sp.all) {
+                if (key.startsWith("hiddenGroups_") && value is String) {
+                    hidden.put(key, value)
+                } else if (key.startsWith("playlistName_") && value is String && value.isNotBlank()) {
+                    renamed.put(key, value)
+                }
+            }
+        }
+        return JSONObject()
+            .put("hiddenGroups", hidden)
+            .put("renamedItems", renamed)
+    }
+
+    /**
+     * Replace playlist-editor preferences from a backup. Older backups without this section
+     * deliberately leave the current customization untouched.
+     */
+    fun restorePlaylistCustomization(data: JSONObject) {
+        if (!::sp.isInitialized) return
+        val hidden = data.optJSONObject("hiddenGroups") ?: JSONObject()
+        val renamed = data.optJSONObject("renamedItems") ?: JSONObject()
+        val editor = sp.edit()
+        for (key in sp.all.keys) {
+            if (key.startsWith("hiddenGroups_") || key.startsWith("playlistName_")) {
+                editor.remove(key)
+            }
+        }
+        val validHidden = Regex("^hiddenGroups_[a-f0-9]{24}$")
+        val validRename = Regex("^playlistName_[a-f0-9]{24}$")
+        for (key in hidden.keys()) {
+            if (!validHidden.matches(key)) continue
+            val raw = hidden.optString(key, "")
+            try {
+                val groups = JSONArray(raw)
+                val clean = JSONArray()
+                for (i in 0 until groups.length()) {
+                    val group = groups.optString(i)
+                    if (group.isNotBlank()) clean.put(group)
+                }
+                editor.putString(key, clean.toString())
+            } catch (_: Exception) {
+                // Ignore a malformed customization entry without rejecting the whole backup.
+            }
+        }
+        for (key in renamed.keys()) {
+            if (!validRename.matches(key)) continue
+            val name = renamed.optString(key, "").trim()
+            if (name.isNotBlank()) editor.putString(key, name)
+        }
+        editor.apply()
+    }
+
     fun hiddenGroups(srcId: String, kind: String): Set<String> {
         val result = linkedSetOf<String>()
         try {
@@ -324,6 +384,20 @@ object Store {
 
     fun renamedItem(item: Item): String? =
         getString("playlistName_${stableKey(item.key)}").takeIf { it.isNotBlank() }
+
+    /**
+     * Read rename preferences once for a catalog pass. Most users have no renamed entries, so
+     * the normal path avoids hashing every item and issuing one SharedPreferences lookup per row.
+     */
+    fun renamedItems(items: List<Item>): Map<String, String> {
+        val saved = sp.all.asSequence()
+            .filter { (key, value) -> key.startsWith("playlistName_") && value is String && value.isNotBlank() }
+            .associate { (key, value) -> key.removePrefix("playlistName_") to (value as String) }
+        if (saved.isEmpty()) return emptyMap()
+        return items.mapNotNull { item ->
+            saved[stableKey(item.key)]?.let { item.key to it }
+        }.toMap()
+    }
 
     fun setItemName(item: Item, name: String) {
         if (item.srcId.isBlank()) return

@@ -280,9 +280,35 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun isItemVisible(item: Item): Boolean = !isCategoryHidden(item.kind, item.group, item.srcId)
 
+    private data class VisibleItemsCache(
+        val raw: List<Item>,
+        val sourceId: String,
+        val customization: Int,
+        val editorEnabled: Boolean,
+        val result: List<Item>
+    )
+    private val visibleItemsCache = mutableMapOf<String, VisibleItemsCache>()
+
     fun visibleItems(kind: String): List<Item> {
-        @Suppress("UNUSED_VARIABLE") val refresh = customizationVersion
-        return catalog[kind].orEmpty().filter(::isItemVisible).map(::displayItem)
+        val raw = catalog[kind].orEmpty()
+        val enabled = playlistEditorOn
+        visibleItemsCache[kind]?.let { cached ->
+            if (cached.raw === raw && cached.sourceId == activeSrc &&
+                cached.customization == customizationVersion && cached.editorEnabled == enabled
+            ) return cached.result
+        }
+
+        // Read category settings once, not once per channel/movie/episode.
+        val hidden = if (enabled) Store.hiddenGroups(activeSrc, kind) else emptySet()
+        val filtered = if (hidden.isEmpty()) raw else raw.filterNot { it.group in hidden }
+        // Bulk lookup avoids a SharedPreferences read and SHA-256 calculation for every item
+        // when the user has not renamed any playlist entries.
+        val names = if (enabled) Store.renamedItems(filtered) else emptyMap()
+        val result = if (names.isEmpty()) filtered else filtered.map { item ->
+            names[item.key]?.let { item.copy(name = it) } ?: item
+        }
+        visibleItemsCache[kind] = VisibleItemsCache(raw, activeSrc, customizationVersion, enabled, result)
+        return result
     }
 
     /** The Favorites screen can optionally combine the independent lists from all saved sources. */
@@ -1555,6 +1581,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         root.put("favorites", favArr)
         root.put("progress", progArr)
         root.put("views", viewArr)
+        root.put("playlistCustomization", Store.exportPlaylistCustomization())
         root.put("settings", JSONObject()
             .put("activeSrc", activeSrc)
             .put("refreshH", refreshHours)
@@ -1668,6 +1695,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             Store.saveFavsFor(s.id, favMap[s.id].orEmpty())
             Store.saveProgressFor(s.id, progMap[s.id].orEmpty())
             Store.saveViewsFor(s.id, viewMap[s.id].orEmpty())
+        }
+        // Optional for backward compatibility with backups created before playlist customization.
+        root.optJSONObject("playlistCustomization")?.let {
+            Store.restorePlaylistCustomization(it)
+            customizationVersion++
         }
         val want = root.optJSONObject("settings")?.optString("activeSrc").orEmpty()
         selectSource(if (want in ids) want else restored.first().id)
