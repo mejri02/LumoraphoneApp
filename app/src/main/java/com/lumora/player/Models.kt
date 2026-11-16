@@ -325,6 +325,20 @@ object Store {
     fun renamedItem(item: Item): String? =
         getString("playlistName_${stableKey(item.key)}").takeIf { it.isNotBlank() }
 
+    /**
+     * Read rename preferences once for a catalog pass. Most users have no renamed entries, so
+     * the normal path avoids hashing every item and issuing one SharedPreferences lookup per row.
+     */
+    fun renamedItems(items: List<Item>): Map<String, String> {
+        val saved = sp.all.asSequence()
+            .filter { (key, value) -> key.startsWith("playlistName_") && value is String && value.isNotBlank() }
+            .associate { (key, value) -> key.removePrefix("playlistName_") to (value as String) }
+        if (saved.isEmpty()) return emptyMap()
+        return items.mapNotNull { item ->
+            saved[stableKey(item.key)]?.let { item.key to it }
+        }.toMap()
+    }
+
     fun setItemName(item: Item, name: String) {
         if (item.srcId.isBlank()) return
         putString("playlistName_${stableKey(item.key)}", name.trim())
