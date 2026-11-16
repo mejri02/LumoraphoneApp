@@ -1581,6 +1581,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         root.put("favorites", favArr)
         root.put("progress", progArr)
         root.put("views", viewArr)
+        root.put("playlistCustomization", Store.exportPlaylistCustomization())
         root.put("settings", JSONObject()
             .put("activeSrc", activeSrc)
             .put("refreshH", refreshHours)
@@ -1694,6 +1695,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             Store.saveFavsFor(s.id, favMap[s.id].orEmpty())
             Store.saveProgressFor(s.id, progMap[s.id].orEmpty())
             Store.saveViewsFor(s.id, viewMap[s.id].orEmpty())
+        }
+        // Optional for backward compatibility with backups created before playlist customization.
+        root.optJSONObject("playlistCustomization")?.let {
+            Store.restorePlaylistCustomization(it)
+            customizationVersion++
         }
         val want = root.optJSONObject("settings")?.optString("activeSrc").orEmpty()
         selectSource(if (want in ids) want else restored.first().id)
