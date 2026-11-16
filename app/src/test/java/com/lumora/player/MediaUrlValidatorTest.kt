@@ -24,6 +24,9 @@ class MediaUrlValidatorTest {
         assertFalse(MediaUrlValidator.isHttpUrl("javascript:alert(1)"))
         assertFalse(MediaUrlValidator.isHttpUrl("http://user:pass@example.com/a"))
         assertFalse(MediaUrlValidator.isHttpUrl("http://example.com:99999/a"))
+        assertFalse(MediaUrlValidator.isHttpUrl("http://example.com:/a"))
+        assertFalse(MediaUrlValidator.isHttpUrl("http://[::1]:/a"))
+        assertFalse(MediaUrlValidator.isHttpUrl("http://[::1]suffix/a"))
     }
 
     @Test fun streamUrlsIncludeVlcTransports() {

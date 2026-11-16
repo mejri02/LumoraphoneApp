@@ -109,7 +109,11 @@ object Store {
         val out = mutableListOf<Item>()
         try {
             val a = JSONArray(sp.getString("favs", "[]"))
-            for (i in 0 until a.length()) out.add(Item.from(a.getJSONObject(i)))
+            for (i in 0 until a.length()) try {
+                out.add(Item.from(a.getJSONObject(i)))
+            } catch (_: Exception) {
+                // Keep valid favorites even if one saved entry is damaged.
+            }
         } catch (_: Exception) {
         }
         return out

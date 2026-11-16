@@ -123,6 +123,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     val updatedAt = mutableStateMapOf<String, Long>()
     var refreshHours by mutableStateOf(Store.getString("refreshH", "6").toIntOrNull() ?: 6)
     private var detailJob: Job? = null
+    private var detailRequestId = 0
     var showSettings by mutableStateOf(false)
     var sort by mutableStateOf(Store.getString("sort", "count"))
     var itemSort by mutableStateOf(Store.getString("itemSort", "latest"))
@@ -404,6 +405,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectSource(id: String) {
+        cancelDetailRequest()
         activeSrc = id
         Store.migrate(id)
         Store.putString("activeSrc", id)
@@ -637,7 +639,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun open(it: Item, auto: Boolean = false) {
         val shownItem = displayItem(it)
         val s = srcOf(shownItem.srcId) ?: src() ?: return
-        detailJob?.cancel()
+        val requestId = cancelDetailRequest()
         releasePlayer()
         playing = null
         full = false
@@ -672,7 +674,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 detail = shownItem
                 detailJob = viewModelScope.launch {
                     try {
-                        if (s.type == "xtream" && shownItem.url.isEmpty()) meta = Xtream.vodMeta(s, shownItem)
+                        if (s.type == "xtream" && shownItem.url.isEmpty()) {
+                            val loadedMeta = Xtream.vodMeta(s, shownItem)
+                            if (requestId == detailRequestId && detail?.key == shownItem.key) meta = loadedMeta
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {
                     }
                 }
@@ -682,10 +689,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     private fun loadSeries(s: Source, serie: Item, autoEp: Item?, autoFirst: Boolean) {
+        val requestId = ++detailRequestId
         episodesLoading = true
         detailJob = viewModelScope.launch {
             try {
                 val r = if (s.type == "stalker") Stalker.series(s, serie) else Xtream.series(s, serie)
+                if (requestId != detailRequestId || detail?.key != serie.key) return@launch
                 meta = r.first
                 episodes = r.second
                 playList = r.second
@@ -694,11 +703,23 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 } else if (autoFirst) {
                     nextEpisodeFor(serie)?.let { e -> playEpisode(serie, e) }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                message = e.message ?: "Network error"
+                if (requestId == detailRequestId && detail?.key == serie.key) {
+                    message = e.message ?: "Network error"
+                }
+            } finally {
+                if (requestId == detailRequestId) episodesLoading = false
             }
-            episodesLoading = false
         }
+    }
+
+    private fun cancelDetailRequest(): Int {
+        detailRequestId++
+        detailJob?.cancel()
+        detailJob = null
+        return detailRequestId
     }
 
     /** The episode to continue (last watched of this series) or the first one. */
@@ -1118,7 +1139,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         full = false
         minimized = false
         meta = null
-        detailJob?.cancel()
+        episodesLoading = false
+        cancelDetailRequest()
     }
 
     fun cast(p: PlayReq, startSec: Long, closePlayer: Boolean) {
@@ -1283,9 +1305,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                     message = "Wi-Fi only downloads are on. Connect to Wi-Fi or turn it off in Settings."
                     return
                 }
-                val ext = item.ext.ifBlank { "mp4" }
-                val base = item.name.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_').take(60).ifBlank { "video" }
-                val file = File(dlDir(), base + "_" + item.kind + item.id + "_" + (item.srcId.hashCode() and 0x7fffffff) + "." + ext)
+                val file = File(dlDir(), downloadFileName(item))
                 val nd = Download(item, System.currentTimeMillis(), file.absolutePath)
                 downloads.add(0, nd)
                 Store.saveDownloads(downloads)
@@ -1467,10 +1487,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
         showSettings = false
         showDownloads = false
-        detailJob?.cancel()
+        cancelDetailRequest()
         detail = d.item
         meta = null
         episodes = emptyList()
+        episodesLoading = false
         playList = emptyList()
         startPlayback(PlayReq(Uri.fromFile(f).toString(), d.item.name, d.item.kind, d.item, srcOf(d.item.srcId)))
     }

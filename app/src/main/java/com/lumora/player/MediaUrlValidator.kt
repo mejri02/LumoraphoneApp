@@ -27,10 +27,24 @@ object MediaUrlValidator {
             val end = authority.indexOf(']')
             if (end < 0) return false
             host = authority.substring(1, end)
-            port = authority.substring(end + 1).removePrefix(":")
+            val suffix = authority.substring(end + 1)
+            port = when {
+                suffix.isEmpty() -> ""
+                suffix.startsWith(":") && suffix.length > 1 -> suffix.substring(1)
+                else -> return false
+            }
         } else {
-            host = authority.substringBefore(':')
-            port = if (authority.contains(':')) authority.substringAfter(':') else ""
+            if ('[' in authority || ']' in authority) return false
+            val colon = authority.indexOf(':')
+            if (colon >= 0) {
+                // Unbracketed IPv6 is ambiguous and an explicit but empty port is malformed.
+                if (authority.indexOf(':', colon + 1) >= 0 || colon == authority.lastIndex) return false
+                host = authority.substring(0, colon)
+                port = authority.substring(colon + 1)
+            } else {
+                host = authority
+                port = ""
+            }
         }
         if (host.isBlank()) return false
         if (port.isNotEmpty()) {
