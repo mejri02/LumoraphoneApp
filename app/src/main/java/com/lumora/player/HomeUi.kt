@@ -65,16 +65,17 @@ private data class HomeData(
 
 @Composable
 private fun homeData(vm: AppVM): HomeData {
-    val live = vm.catalog["live"].orEmpty()
-    val vod = vm.catalog["vod"].orEmpty()
-    val ser = vm.catalog["series"].orEmpty()
+    val live = vm.visibleItems("live")
+    val vod = vm.visibleItems("vod")
+    val ser = vm.visibleItems("series")
     // Sorting a 100k-title catalog on every recomposition made the home screen janky.
     val movies = remember(vod, vm.unlocked, vm.pin) { vod.filter { !vm.locked(it.group) }.distinctBy { it.key }.sortedByDescending { it.added }.take(14) }
     val shows = remember(ser, vm.unlocked, vm.pin) { ser.filter { !vm.locked(it.group) }.distinctBy { it.key }.sortedByDescending { it.added }.take(14) }
     return HomeData(
         cw = vm.continueWatching(),
         live = live, vod = vod, ser = ser,
-        channels = vm.mostViewed().map { it.item }.ifEmpty { live.take(12) }.filter { !vm.locked(it.group) }.distinctBy { it.key },
+        channels = vm.mostViewed().map { vm.displayItem(it.item) }.filter(vm::isItemVisible)
+            .ifEmpty { live.take(12) }.filter { !vm.locked(it.group) }.distinctBy { it.key },
         movies = movies,
         shows = shows
     )
@@ -83,12 +84,13 @@ private fun homeData(vm: AppVM): HomeData {
 @Composable
 private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) {
     val cw = vm.continueWatching()
-    val live = vm.catalog["live"]
-    val vod = vm.catalog["vod"]
-    val ser = vm.catalog["series"]
-    val channels = vm.mostViewed().map { v -> v.item }.ifEmpty { (live ?: emptyList()).take(12) }.filter { c -> !vm.locked(c.group) }
-    val movies = remember(vod, vm.unlocked, vm.pin) { (vod ?: emptyList()).filter { m -> !vm.locked(m.group) }.sortedByDescending { m -> m.added }.take(14) }
-    val shows = remember(ser, vm.unlocked, vm.pin) { (ser ?: emptyList()).filter { m -> !vm.locked(m.group) }.sortedByDescending { m -> m.added }.take(14) }
+    val live = vm.visibleItems("live")
+    val vod = vm.visibleItems("vod")
+    val ser = vm.visibleItems("series")
+    val channels = vm.mostViewed().map { v -> vm.displayItem(v.item) }.filter(vm::isItemVisible)
+        .ifEmpty { live.take(12) }.filter { c -> !vm.locked(c.group) }
+    val movies = remember(vod, vm.unlocked, vm.pin) { vod.filter { m -> !vm.locked(m.group) }.sortedByDescending { m -> m.added }.take(14) }
+    val shows = remember(ser, vm.unlocked, vm.pin) { ser.filter { m -> !vm.locked(m.group) }.sortedByDescending { m -> m.added }.take(14) }
     val busy = vm.isLoading("live") || vm.isLoading("vod") || vm.isLoading("series")
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -233,7 +235,7 @@ fun CatalogTab(vm: AppVM) {
     var pending by remember { mutableStateOf<String?>(null) }
     val kind = kinds[k].first
     LaunchedEffect(kind, vm.activeSrc) { vm.load(kind) }
-    val all = vm.catalog[kind] ?: emptyList()
+    val all = vm.visibleItems(kind)
     val groups = remember(all, vm.sort) { buildGroups(all, vm.sort) }
     val shown = remember(groups, gq) { if (gq.isBlank()) groups else groups.filter { g -> g.name.contains(gq.trim(), ignoreCase = true) } }
     val loading = vm.isLoading(kind)
@@ -314,7 +316,7 @@ fun CatalogTab(vm: AppVM) {
 @Composable
 fun CategoryScreen(vm: AppVM, ref: GroupRef) {
     BackHandler { vm.openGroup = null }
-    val all = vm.catalog[ref.kind] ?: emptyList()
+    val all = vm.visibleItems(ref.kind)
     var q by remember(ref) { mutableStateOf("") }
     var channelSort by rememberSaveable(ref.kind, ref.name) { mutableStateOf("name") }
     var favoritesOnly by rememberSaveable(ref.kind, ref.name) { mutableStateOf(false) }
@@ -323,8 +325,9 @@ fun CategoryScreen(vm: AppVM, ref: GroupRef) {
         if (ref.name.isEmpty()) all.filter { !vm.locked(it.group) } else all.filter { groupName(it.group) == ref.name }
     }
     val searched = remember(base, q) { if (q.isBlank()) base else base.filter { it.name.contains(q.trim(), ignoreCase = true) } }
-    val favoriteFiltered = remember(searched, favoritesOnly, vm.favs.toList()) {
-        if (!favoritesOnly) searched else searched.filter { item -> vm.isFav(item) }
+    val savedFavorites = vm.favoriteItems().mapTo(hashSetOf()) { it.key }
+    val favoriteFiltered = remember(searched, favoritesOnly, savedFavorites) {
+        if (!favoritesOnly) searched else searched.filter { item -> item.key in savedFavorites }
     }
     val list = remember(favoriteFiltered, channelSort) {
         when (channelSort) {
@@ -378,13 +381,14 @@ fun CategoryScreen(vm: AppVM, ref: GroupRef) {
 
 @Composable
 fun FavoritesTab(vm: AppVM) {
+    val favorites = vm.favoriteItems()
     Column(Modifier.fillMaxSize()) {
         Text("Favorites", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
-        if (vm.favs.isEmpty()) {
+        if (favorites.isEmpty()) {
             EmptyState("No favorites yet", "Open any title and tap the star to keep it here")
         } else {
             SortPills(vm)
-            PosterGrid(vm, vm.favs.toList(), Modifier.weight(1f))
+            PosterGrid(vm, favorites, Modifier.weight(1f))
         }
     }
 }
@@ -393,16 +397,16 @@ fun FavoritesTab(vm: AppVM) {
 fun SearchTab(vm: AppVM) {
     var q by remember { mutableStateOf("") }
     LaunchedEffect(vm.activeSrc) { listOf("live", "vod", "series").forEach { vm.load(it) } }
-    val live = vm.catalog["live"]
-    val vod = vm.catalog["vod"]
-    val ser = vm.catalog["series"]
+    val live = vm.visibleItems("live")
+    val vod = vm.visibleItems("vod")
+    val ser = vm.visibleItems("series")
     var tab by remember { mutableStateOf("all") }
     // Search keys are computed once per catalog, off the main thread.
     val index by produceState<List<Triple<String, Item, String>>>(emptyList(), live, vod, ser) {
         value = withContext(Dispatchers.Default) {
             val out = ArrayList<Triple<String, Item, String>>()
             for ((kind, list) in listOf("vod" to vod, "series" to ser, "live" to live))
-                list?.forEach { out.add(Triple(kind, it, searchKey(it.name))) }
+                list.forEach { out.add(Triple(kind, it, searchKey(it.name))) }
             out
         }
     }
@@ -587,7 +591,7 @@ private fun HomeGlass(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) 
                 Text(greeting, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("What are we watching?", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp))
                 Text(
-                    "${vm.catalog["live"].orEmpty().size} channels · ${vm.catalog["vod"].orEmpty().size} movies · ${vm.catalog["series"].orEmpty().size} series",
+                    "${vm.visibleItems("live").size} channels · ${vm.visibleItems("vod").size} movies · ${vm.visibleItems("series").size} series",
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)
                 )
             }
@@ -665,9 +669,9 @@ private fun HomeNeon(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) {
         }
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatTile("Channels", vm.catalog["live"].orEmpty().size.toString(), Icons.Default.LiveTv, primary, Modifier.weight(1f)) { onSeeAll() }
-                StatTile("Movies", vm.catalog["vod"].orEmpty().size.toString(), Icons.Default.Movie, secondary, Modifier.weight(1f)) { onSeeAll() }
-                StatTile("Series", vm.catalog["series"].orEmpty().size.toString(), Icons.Default.Subscriptions, Color(0xFF22D3EE), Modifier.weight(1f)) { onSeeAll() }
+                StatTile("Channels", vm.visibleItems("live").size.toString(), Icons.Default.LiveTv, primary, Modifier.weight(1f)) { onSeeAll() }
+                StatTile("Movies", vm.visibleItems("vod").size.toString(), Icons.Default.Movie, secondary, Modifier.weight(1f)) { onSeeAll() }
+                StatTile("Series", vm.visibleItems("series").size.toString(), Icons.Default.Subscriptions, Color(0xFF22D3EE), Modifier.weight(1f)) { onSeeAll() }
             }
         }
         if (vm.sources.isEmpty()) item {
