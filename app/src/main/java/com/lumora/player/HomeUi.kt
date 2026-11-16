@@ -34,7 +34,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 
 // ======================= HOME =======================
 
@@ -64,13 +66,27 @@ private data class HomeData(
 )
 
 @Composable
+private fun homeHighlights(list: List<Item>, unlocked: Boolean, pin: String): List<Item> {
+    val highlights by produceState(emptyList<Item>(), list, unlocked, pin) {
+        value = withContext(Dispatchers.Default) {
+            list.asSequence()
+                .filter { unlocked || pin.isEmpty() || !ADULT.containsMatchIn(it.group) }
+                .distinctBy { it.key }
+                .sortedByDescending { it.added }
+                .take(14)
+                .toList()
+        }
+    }
+    return highlights
+}
+
+@Composable
 private fun homeData(vm: AppVM): HomeData {
     val live = vm.visibleItems("live")
     val vod = vm.visibleItems("vod")
     val ser = vm.visibleItems("series")
-    // Sorting a 100k-title catalog on every recomposition made the home screen janky.
-    val movies = remember(vod, vm.unlocked, vm.pin) { vod.filter { !vm.locked(it.group) }.distinctBy { it.key }.sortedByDescending { it.added }.take(14) }
-    val shows = remember(ser, vm.unlocked, vm.pin) { ser.filter { !vm.locked(it.group) }.distinctBy { it.key }.sortedByDescending { it.added }.take(14) }
+    val movies = homeHighlights(vod, vm.unlocked, vm.pin)
+    val shows = homeHighlights(ser, vm.unlocked, vm.pin)
     return HomeData(
         cw = vm.continueWatching(),
         live = live, vod = vod, ser = ser,
@@ -89,8 +105,8 @@ private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit
     val ser = vm.visibleItems("series")
     val channels = vm.mostViewed().map { v -> vm.displayItem(v.item) }.filter(vm::isItemVisible)
         .ifEmpty { live.take(12) }.filter { c -> !vm.locked(c.group) }
-    val movies = remember(vod, vm.unlocked, vm.pin) { vod.filter { m -> !vm.locked(m.group) }.sortedByDescending { m -> m.added }.take(14) }
-    val shows = remember(ser, vm.unlocked, vm.pin) { ser.filter { m -> !vm.locked(m.group) }.sortedByDescending { m -> m.added }.take(14) }
+    val movies = homeHighlights(vod, vm.unlocked, vm.pin)
+    val shows = homeHighlights(ser, vm.unlocked, vm.pin)
     val busy = vm.isLoading("live") || vm.isLoading("vod") || vm.isLoading("series")
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -236,8 +252,15 @@ fun CatalogTab(vm: AppVM) {
     val kind = kinds[k].first
     LaunchedEffect(kind, vm.activeSrc) { vm.load(kind) }
     val all = vm.visibleItems(kind)
-    val groups = remember(all, vm.sort) { buildGroups(all, vm.sort) }
-    val shown = remember(groups, gq) { if (gq.isBlank()) groups else groups.filter { g -> g.name.contains(gq.trim(), ignoreCase = true) } }
+    val groupSort = vm.sort
+    val groups by produceState<List<GroupInfo>?>(null, all, groupSort) {
+        value = withContext(Dispatchers.Default) { buildGroups(all, groupSort) }
+    }
+    val shown = remember(groups, gq) {
+        groups?.let { current ->
+            if (gq.isBlank()) current else current.filter { g -> g.name.contains(gq.trim(), ignoreCase = true) }
+        }
+    }
     val loading = vm.isLoading(kind)
     val updated = vm.updatedAt[kind] ?: 0L
 
@@ -294,13 +317,14 @@ fun CatalogTab(vm: AppVM) {
             vm.src() == null -> EmptyState("No sources yet", "Open Settings and add a source")
             loading && all.isEmpty() -> Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             all.isEmpty() -> EmptyState("Nothing here yet", "Could not load this list", "Retry", onAction = { vm.load(kind, true) })
+            groups == null -> Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             else -> {
                 val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp + nav)) {
                     if (gq.isBlank()) item {
                         GroupCard(GroupInfo("", all.size, ""), kind, kinds[k].third, true, false) { vm.openGroup = GroupRef(kind, "") }
                     }
-                    items(shown) { g ->
+                    items(shown.orEmpty()) { g ->
                         val lk = vm.locked(g.name)
                         GroupCard(g, kind, kinds[k].third, false, lk) {
                             if (lk) pending = g.name else vm.openGroup = GroupRef(kind, g.name)
@@ -320,19 +344,51 @@ fun CategoryScreen(vm: AppVM, ref: GroupRef) {
     var q by remember(ref) { mutableStateOf("") }
     var channelSort by rememberSaveable(ref.kind, ref.name) { mutableStateOf("name") }
     var favoritesOnly by rememberSaveable(ref.kind, ref.name) { mutableStateOf(false) }
-    // "All titles" must not bypass the adult PIN, so locked categories are left out of it.
-    val base = remember(all, ref, vm.unlocked, vm.pin) {
-        if (ref.name.isEmpty()) all.filter { !vm.locked(it.group) } else all.filter { groupName(it.group) == ref.name }
+    var debouncedQuery by remember(ref) { mutableStateOf("") }
+    LaunchedEffect(q) {
+        delay(200)
+        debouncedQuery = q
     }
-    val searched = remember(base, q) { if (q.isBlank()) base else base.filter { it.name.contains(q.trim(), ignoreCase = true) } }
-    val savedFavorites = vm.favoriteItems().mapTo(hashSetOf()) { it.key }
-    val favoriteFiltered = remember(searched, favoritesOnly, savedFavorites) {
-        if (!favoritesOnly) searched else searched.filter { item -> item.key in savedFavorites }
-    }
-    val list = remember(favoriteFiltered, channelSort) {
-        when (channelSort) {
-            "category" -> favoriteFiltered.sortedWith(compareBy<Item> { it.group.lowercase() }.thenBy { it.name.lowercase() })
-            else -> favoriteFiltered.sortedBy { it.name.lowercase() }
+    val favoriteItems = vm.favoriteItems()
+    val favoriteSnapshot = remember(favoriteItems) { favoriteItems.mapTo(hashSetOf()) { it.key } }
+    val unlocked = vm.unlocked
+    val pin = vm.pin
+    val query = debouncedQuery.trim()
+    val filtered by produceState(
+        initialValue = CategoryItems(),
+        all,
+        ref,
+        unlocked,
+        pin,
+        query,
+        favoritesOnly,
+        favoriteSnapshot,
+        channelSort
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val results = ArrayList<Item>()
+            var baseCount = 0
+            val adultRestricted = pin.isNotEmpty() && !unlocked
+            var scanned = 0
+            for (item in all) {
+                if ((scanned++ and 0x3ff) == 0) coroutineContext.ensureActive()
+                val inCategory = (!adultRestricted || !ADULT.containsMatchIn(item.group)) &&
+                    (ref.name.isEmpty() || groupName(item.group) == ref.name)
+                if (!inCategory) continue
+                baseCount++
+                if (query.isNotEmpty() && !item.name.contains(query, ignoreCase = true)) continue
+                if (favoritesOnly && item.key !in favoriteSnapshot) continue
+                results.add(item)
+            }
+            if (ref.kind == "live") {
+                val comparator = if (channelSort == "category") {
+                    compareBy<Item> { it.group.lowercase() }.thenBy { it.name.lowercase() }
+                } else {
+                    compareBy<Item> { it.name.lowercase() }
+                }
+                results.sortWith(comparator)
+            }
+            CategoryItems(baseCount, results, ready = true)
         }
     }
     val title = if (ref.name.isEmpty()) when (ref.kind) { "live" -> "All channels"; "vod" -> "All movies"; else -> "All series" } else ref.name
@@ -341,7 +397,7 @@ fun CategoryScreen(vm: AppVM, ref: GroupRef) {
             IconButton(onClick = { vm.openGroup = null }) { Icon(Icons.Default.ArrowBack, "Back") }
             Column(Modifier.weight(1f)) {
                 Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${base.size} items", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${filtered.baseCount} items", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         OutlinedTextField(
@@ -369,13 +425,21 @@ fun CategoryScreen(vm: AppVM, ref: GroupRef) {
         } else {
             SortPills(vm)
         }
-        if (list.isEmpty()) {
+        if (!filtered.ready) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        } else if (filtered.items.isEmpty()) {
             EmptyState(if (favoritesOnly) "No favorite channels" else "No channels found", if (favoritesOnly) "Mark channels as favorites to find them here" else "Try another search or category")
         } else {
-            PosterGrid(vm, list, Modifier.weight(1f))
+            PosterGrid(vm, filtered.items, Modifier.weight(1f), preserveOrder = ref.kind == "live")
         }
     }
 }
+
+private data class CategoryItems(
+    val baseCount: Int = 0,
+    val items: List<Item> = emptyList(),
+    val ready: Boolean = false
+)
 
 // ======================= FAVORITES / SEARCH =======================
 

@@ -18,6 +18,12 @@ or distribute any channels, movies or subscriptions.
 - Optional automatic fallback to a lower-quality live-stream variant after playback errors or stalls.
 - Removed the TV Guide from the Android app.
 
+## What is new in 1.8.3
+
+- Large catalog filtering, grouping, and poster ordering run off the UI thread to keep browsing responsive.
+- Category search is debounced and cancels obsolete filtering work.
+- Poster grids select only the visible top results instead of sorting and copying the entire catalog.
+
 ## Highlights in 1.8.1
 
 - **Animated launch screen** — the Lumore mark, word mark and the "Developed by Mejri02" credit

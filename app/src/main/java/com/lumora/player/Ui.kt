@@ -44,6 +44,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.windowInsetsPadding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun accent2(): Color = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.primary, Color(0xFF8B5CF6), 0.55f)
@@ -265,14 +267,29 @@ fun SortPills(vm: AppVM) {
 }
 
 @Composable
-fun PosterGrid(vm: AppVM, list: List<Item>, modifier: Modifier = Modifier) {
+fun PosterGrid(
+    vm: AppVM,
+    list: List<Item>,
+    modifier: Modifier = Modifier,
+    preserveOrder: Boolean = false
+) {
     val minTile = when (vm.gridSize) {
         0 -> 86.dp
         2 -> 132.dp
         else -> 104.dp
     }
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val sorted = remember(list, vm.itemSort) { vm.sortItems(list).distinctBy { it.key }.take(3000) }
+    val selectedSort = vm.itemSort
+    val sorted by produceState(
+        initialValue = list.take(3000).distinctBy { it.key },
+        list,
+        selectedSort,
+        preserveOrder
+    ) {
+        value = withContext(Dispatchers.Default) {
+            gridCatalogItems(list, selectedSort, preserveOrder)
+        }
+    }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minTile),
         modifier = modifier.fillMaxSize(),

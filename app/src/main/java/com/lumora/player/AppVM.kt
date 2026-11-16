@@ -583,15 +583,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         Store.putString("itemSort", v)
     }
 
-    fun sortItems(list: List<Item>): List<Item> {
-        if (list.isNotEmpty() && list.all { it.kind == "live" }) return list.sortedBy { it.name.lowercase() }
-        return when (itemSort) {
-            "oldest" -> list.sortedWith(compareBy<Item> { it.added }.thenBy { it.id.toLongOrNull() ?: 0L })
-            "rating" -> list.sortedWith(compareByDescending<Item> { it.rating }.thenBy { it.name.lowercase() })
-            "name" -> list.sortedBy { it.name.lowercase() }
-            else -> list.sortedWith(compareByDescending<Item> { it.added }.thenByDescending { it.id.toLongOrNull() ?: 0L })
-        }
-    }
+    fun sortItems(list: List<Item>, selectedSort: String = itemSort): List<Item> =
+        sortCatalogItems(list, selectedSort)
 
     // ---------- favorites ----------
     fun isFav(it: Item): Boolean =
