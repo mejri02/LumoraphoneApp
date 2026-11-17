@@ -140,7 +140,7 @@ fun PlayerPane(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { c ->
-                PlayerView(c).apply {
+                (android.view.LayoutInflater.from(c).inflate(R.layout.player_texture, null) as PlayerView).apply {
                     this.player = exo
                     useController = false
                     keepScreenOn = vm.keepOn
