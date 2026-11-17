@@ -232,6 +232,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     private var liveAutoRetryCount = 0
     private var liveFormatFallbackUsed = false
     private var resumeAt = 0L
+    private val softwareForced = mutableSetOf<String>()
     private var resumed = false
 
     init {
@@ -799,11 +800,13 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val extraHeaders = target.headers.filterKeys { it != "User-Agent" }
         if (extraHeaders.isNotEmpty()) httpFactory.setDefaultRequestProperties(extraHeaders)
         val ds = DefaultDataSource.Factory(ctx, httpFactory)
-        val mode = if (smartDecoderOn && req.kind == "live") {
-            Store.decoderMode(req.src?.id.orEmpty(), req.item?.group.orEmpty())
-        } else "auto"
+        val mode = when {
+            softwareForced.contains(req.url) -> "software"
+            smartDecoderOn && req.kind == "live" -> Store.decoderMode(req.src?.id.orEmpty(), req.item?.group.orEmpty())
+            else -> "auto"
+        }
         val renderers = DefaultRenderersFactory(ctx)
-            .setEnableDecoderFallback(smartDecoderOn)
+            .setEnableDecoderFallback(true)
         when (mode) {
             "software" -> renderers.setMediaCodecSelector(decoderSelector(preferHardware = false))
             "hardware" -> renderers.setMediaCodecSelector(decoderSelector(preferHardware = true))
@@ -917,6 +920,40 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         exo = p
         p.prepare()
         PlaybackService.start(ctx, req.title)
+
+        viewModelScope.launch {
+            var lastFrames = -1
+            var frozenSince = 0L
+            while (exo === p && playerUrl == req.url) {
+                delay(2000L)
+                if (exo !== p || playerUrl != req.url) break
+                if (!p.isPlaying || !p.currentTracks.isTypeSelected(androidx.media3.common.C.TRACK_TYPE_VIDEO)) {
+                    lastFrames = -1
+                    frozenSince = 0L
+                    continue
+                }
+                val counters = p.videoDecoderCounters ?: continue
+                counters.ensureUpdated()
+                val frames = counters.renderedOutputBufferCount
+                val now = System.currentTimeMillis()
+                if (frames != lastFrames) {
+                    lastFrames = frames
+                    frozenSince = now
+                    continue
+                }
+                if (frozenSince == 0L) frozenSince = now
+                if (now - frozenSince >= 5000L) {
+                    if (!softwareForced.add(req.url)) break
+                    val position = p.currentPosition
+                    val cur = playing ?: break
+                    val live = req.kind == "live"
+                    releasePlayer()
+                    ensurePlayer(cur)
+                    if (!live) resumeAt = position
+                    break
+                }
+            }
+        }
 
         // Some IPTV servers silently stop sending data without raising a player error.
         // Watch live playback for a prolonged stall and reconnect to the same channel.
