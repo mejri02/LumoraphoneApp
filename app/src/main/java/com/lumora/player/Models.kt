@@ -93,7 +93,10 @@ object Store {
             val a = JSONArray(sp.getString("sources", "[]"))
             // One damaged entry must not make every other account disappear.
             for (i in 0 until a.length()) try {
-                out.add(Source.from(a.getJSONObject(i)))
+                val o = a.getJSONObject(i)
+                o.put("pass", Vault.decrypt(o.optString("pass")))
+                o.put("mac", Vault.decrypt(o.optString("mac")))
+                out.add(Source.from(o))
             } catch (_: Exception) {
             }
         } catch (_: Exception) {
@@ -103,7 +106,7 @@ object Store {
 
     fun saveSources(l: List<Source>) {
         val a = JSONArray()
-        l.forEach { a.put(it.toJson()) }
+        l.forEach { a.put(it.toJson().put("pass", Vault.encrypt(it.pass)).put("mac", Vault.encrypt(it.mac))) }
         sp.edit().putString("sources", a.toString()).apply()
     }
 

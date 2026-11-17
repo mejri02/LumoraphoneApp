@@ -11,6 +11,22 @@ Lumore gives you a fast, good-looking interface for your own IPTV service — li
 series from Xtream Codes, a Stalker portal or an M3U/M3U8 playlist. Lumore does not provide, host
 or distribute any channels, movies or subscriptions.
 
+## What is new in 1.9.1
+
+- **Live playback** - a stalled live stream now really reconnects (the old reconnect did nothing), resumes at the
+  live edge, and no longer jumps to another stream format or a lower-quality channel after one network blip.
+  Live streams get a larger buffer and a 20 s network timeout, and Wi-Fi stays awake while playing.
+  Resuming a paused live channel jumps back to live.
+- **Removed** - the automatic lower-quality failover and its setting, and the LibVLC player (RTMP/UDP/RTP/MMS
+  streams now show an "unsupported" message). The app is much smaller.
+- **Player** - audio focus and headphone-unplug handling were added.
+- **Playlist headers** - `url|User-Agent=...&Referer=...` entries now send those headers when playing and
+  downloading (before they were thrown away, so such channels failed with 403).
+- **Background playback** - a media-playback foreground service keeps video/audio alive when the screen locks
+  or the app is minimized. Android 13+ asks once for the notification permission.
+- **Passwords** - saved account passwords and MAC addresses are encrypted with an Android Keystore key.
+  Backups are unchanged (still plain JSON, keep them private).
+
 ## What is new in 1.9.0
 
 - **Four new themes** - Lumore AMOLED (true black), Lumore Ocean (teal glass), Lumore Sunset (warm widescreen)
@@ -40,7 +56,6 @@ or distribute any channels, movies or subscriptions.
 
 - Advanced decoder selection with per-category hardware/software preferences.
 - Playlist customization to hide categories, rename channels, and combine favorites across sources.
-- Optional automatic fallback to a lower-quality live-stream variant after playback errors or stalls.
 - Removed the TV Guide from the Android app.
 
 ## What is new in 1.8.3
@@ -61,7 +76,7 @@ or distribute any channels, movies or subscriptions.
 - **Sleep timer** in the player (15 min – 2 h) with a live countdown.
 - **Video scaling** — Fit / Zoom / Stretch, remembered between sessions.
 - **Recent searches** and a faster indexed search across live, movies and series.
-- **Stalker portal support** (MAC-based portals) and **LibVLC fallback** for RTMP/UDP/RTP streams
+- **Stalker portal support** (MAC-based portals) (LibVLC fallback has since been removed)
   that ExoPlayer cannot open.
 - **Brand refresh** — Lumore word mark, branded About screen with the Mejri02 credit, launcher name.
 - **Stability work** — safer M3U parsing, atomic catalog cache, reusable HTTP clients, clearer
@@ -79,7 +94,7 @@ or distribute any channels, movies or subscriptions.
 - Continue watching with progress bars and resume.
 - Series episodes with saved positions, auto-play of the next episode and per-episode downloads.
 - Playback speed (0.75×–2×) with a saved default; automatic stream recovery (3 attempts).
-- LibVLC fallback for RTSP/RTMP/UDP/RTP/MMS streams.
+- LibVLC fallback was removed; RTMP/UDP/RTP/MMS streams now show an "unsupported" message.
 - Subtitles: load your own `.srt`/`.vtt`, detect the format, and nudge the timing ±500 ms.
 - Picture-in-picture, gesture seek, double-tap to skip, and a channel zapper for live TV.
 
@@ -96,7 +111,6 @@ or distribute any channels, movies or subscriptions.
 **5. Advanced performance and technical customization**
 - Smart decoder selection with automatic codec fallback, plus per-category hardware/software decoder preference.
 - Playlist editor: hide categories, rename channels and optionally combine favorites from multiple sources.
-- Optional automatic live-stream failover to a lower-quality version of the same channel after playback errors or a prolonged stall.
 
 **Parental controls**
 - Adult categories can be locked behind a 4-digit PIN.
@@ -133,7 +147,7 @@ The Android module uses:
 - Android Gradle Plugin 8.9.1, Gradle 8.11+
 - Kotlin 1.9.24, Compose Compiler 1.5.14
 - `compileSdk` / `targetSdk` 36, `minSdk` 24
-- Jetpack Compose (BOM 2024.06.00), Media3/ExoPlayer 1.3.1, OkHttp 4.12, Coil 2.6, LibVLC
+- Jetpack Compose (BOM 2024.06.00), Media3/ExoPlayer 1.3.1, OkHttp 4.12, Coil 2.6
 
 If your machine only has the API 34 SDK installed, change `compileSdk`/`targetSdk` to `34` in
 `app/build.gradle.kts` (the app does not use any API newer than 34 at runtime).
@@ -156,7 +170,7 @@ app's private storage.
 ## Credits
 
 - App, theme system and interface: **Mejri02**
-- Built with Jetpack Compose, Media3/ExoPlayer, OkHttp, Coil, ZXing and LibVLC.
+- Built with Jetpack Compose, Media3/ExoPlayer, OkHttp, Coil, ZXing..
 
 ## Disclaimer
 

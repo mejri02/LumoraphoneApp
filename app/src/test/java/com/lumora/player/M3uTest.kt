@@ -35,7 +35,8 @@ class M3uTest {
         """.trimIndent()
         val (live, _, _) = M3u.parse(input, "t")
         assertEquals(3, live.size)
-        assertEquals("http://example.com/piped.ts", live[1].url)
+        assertEquals("http://example.com/piped.ts", live[1].id)
+        assertEquals("http://example.com/piped.ts|User-Agent=VLC", live[1].url)
     }
 
     @Test fun toleratesEmptyOrCorruptedPlaylist() {

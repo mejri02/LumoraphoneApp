@@ -143,6 +143,15 @@ class MainActivity : ComponentActivity() {
         TvLink.resume()
     }
 
+    /** Android 13+ hides the "playing" notification unless allowed; ask once, the first time a video starts. */
+    fun askNotificationPermissionOnce() {
+        if (Build.VERSION.SDK_INT < 33 || Store.getBool("askedNotif", false)) return
+        Store.putBool("askedNotif", true)
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4021)
+        }
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // Android 12+ enters picture-in-picture on its own (see pipParams); older versions are handled here.
@@ -288,7 +297,10 @@ fun Root(vm: AppVM) {
         Triple("Favorites", Icons.Default.Star, 2), Triple("Search", Icons.Default.Search, 3)
     )
     val act = LocalContext.current as? MainActivity
-    LaunchedEffect(vm.playing, vm.isPlaying) { act?.refreshPip() }
+    LaunchedEffect(vm.playing, vm.isPlaying) {
+        act?.refreshPip()
+        if (vm.playing != null) act?.askNotificationPermissionOnce()
+    }
     val pipReq = vm.playing
     if (vm.pip && pipReq != null) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -514,7 +526,6 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                     "Advanced performance & customization",
                     listOf(
                         if (vm.smartDecoderOn) "decoder on" else "decoder off",
-                        if (vm.autoFailoverOn) "failover on" else "failover off",
                         if (vm.playlistEditorOn) "editor on" else "editor off"
                     ).joinToString(" · "),
                     advancedOpen
@@ -526,16 +537,6 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
             if (advancedOpen) item {
                 Text(
                     "Uses the preferred decoder first and lets Media3 fall back when it cannot initialize. Per-category preferences are in Playlist editor.",
-                    Modifier.padding(start = 4.dp, end = 4.dp),
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (advancedOpen) item {
-                SwitchRow("Automatic live-channel quality failover", vm.autoFailoverOn) { vm.setAutoFailover(it) }
-            }
-            if (advancedOpen) item {
-                Text(
-                    "After a playback error or a sustained stall, tries a matching lower-quality channel in the same source and category.",
                     Modifier.padding(start = 4.dp, end = 4.dp),
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

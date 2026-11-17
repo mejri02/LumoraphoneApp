@@ -400,7 +400,7 @@ private fun applySubtitleFile(player: androidx.media3.exoplayer.ExoPlayer, video
         val mime = if (isVtt) "text/vtt" else "application/x-subrip"
         val config = androidx.media3.common.MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(out))
             .setMimeType(mime).setLanguage("und").setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT).build()
-        val item = androidx.media3.common.MediaItem.Builder().setUri(videoUrl).setSubtitleConfigurations(listOf(config)).build()
+        val item = androidx.media3.common.MediaItem.Builder().setUri(splitStreamHeaders(videoUrl).url).setSubtitleConfigurations(listOf(config)).build()
         val position = player.currentPosition
         val wasPlaying = player.isPlaying
         player.replaceMediaItem(player.currentMediaItemIndex.coerceAtLeast(0), item)

@@ -4,8 +4,8 @@ package com.lumora.player
 object MediaUrlValidator {
     private val HTTP_SCHEMES = setOf("http", "https", "rtsp")
 
-    /** Extra transports that are played by the LibVLC fallback player (see AppVM.startPlayback). */
-    private val VLC_SCHEMES = setOf("rtmp", "rtmps", "rtmpe", "rtmpt", "udp", "rtp", "mms", "mmsh", "mmsu")
+    /** Extra transports that are still listed, but not playable (AppVM shows an \"unsupported\" message). */
+    private val UNSUPPORTED_SCHEMES = setOf("rtmp", "rtmps", "rtmpe", "rtmpt", "udp", "rtp", "mms", "mmsh", "mmsu")
 
     /**
      * Lenient syntax check. java.net.URI rejects characters that are very common in real playlists
@@ -57,8 +57,8 @@ object MediaUrlValidator {
     /** Remote media/source URLs supported by the HTTP client and ExoPlayer setup. */
     fun isHttpUrl(value: String): Boolean = hasValidAuthority(value, HTTP_SCHEMES)
 
-    /** Any stream URL the app can play: HTTP(S)/RTSP through ExoPlayer, the rest through LibVLC. */
-    fun isStreamUrl(value: String): Boolean = hasValidAuthority(value, HTTP_SCHEMES + VLC_SCHEMES)
+    /** Any stream URL the app can play: HTTP(S)/RTSP play through ExoPlayer; other transports are listed but show an unsupported message. */
+    fun isStreamUrl(value: String): Boolean = hasValidAuthority(value, HTTP_SCHEMES + UNSUPPORTED_SCHEMES)
 
     fun normalizedHttpUrl(value: String): String? = value.trim().takeIf(::isHttpUrl)
 }

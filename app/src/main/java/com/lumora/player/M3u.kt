@@ -37,16 +37,19 @@ object M3u {
             )
             pending = null
             val cleanUrl = url.trim()
-            // Some playlists append player headers as "url|User-Agent=...": ExoPlayer cannot use them.
+            // Some playlists append player headers as "url|User-Agent=..."; they are split off here and reapplied at playback.
             val streamUrl = if (HEADER_SUFFIX.containsMatchIn(cleanUrl)) cleanUrl.substringBefore('|') else cleanUrl
             if (streamUrl.isBlank() || !MediaUrlValidator.isStreamUrl(streamUrl)) return
+            // Keep known headers (User-Agent, Referer...) on the play address; the id stays the clean
+            // address so favorites and progress keep working. The player splits them again.
+            val playUrl = if (splitStreamHeaders(cleanUrl).headers.isNotEmpty()) cleanUrl else streamUrl
             val kind = classify(streamUrl, p.name)
             val item = p.copy(
                 id = streamUrl,
                 name = p.name.trim().ifBlank {
                     streamUrl.substringAfterLast('/').substringBefore('?').ifBlank { "Unknown" }
                 },
-                url = streamUrl,
+                url = playUrl,
                 kind = kind,
                 ext = extensionOf(streamUrl),
                 group = groupName(p.group.ifBlank { pendingGroup })

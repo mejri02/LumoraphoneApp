@@ -29,7 +29,7 @@ class MediaUrlValidatorTest {
         assertFalse(MediaUrlValidator.isHttpUrl("http://[::1]suffix/a"))
     }
 
-    @Test fun streamUrlsIncludeVlcTransports() {
+    @Test fun streamUrlsIncludeUnsupportedTransports() {
         assertTrue(MediaUrlValidator.isStreamUrl("rtmp://example.com/live/stream"))
         assertTrue(MediaUrlValidator.isStreamUrl("udp://239.0.0.1:1234"))
         assertFalse(MediaUrlValidator.isStreamUrl("file:///sdcard/a.mp4"))

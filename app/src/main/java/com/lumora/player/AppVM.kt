@@ -21,11 +21,14 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -143,7 +146,6 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         private set
     var playlistEditorOn by mutableStateOf(Store.getBool("playlistEditorOn", true))
         private set
-    var autoFailoverOn by mutableStateOf(Store.getBool("autoFailoverOn", true))
         private set
     var mergeFavoritesOn by mutableStateOf(Store.getBool("mergeFavoritesOn", false))
         private set
@@ -230,8 +232,6 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     private var playerRetries = 0
     private var liveAutoRetryCount = 0
     private var liveFormatFallbackUsed = false
-    private var failoverInProgress = false
-    private val triedLiveVariants = linkedSetOf<String>()
     private var resumeAt = 0L
     private var resumed = false
 
@@ -320,11 +320,6 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         Store.putBool("playlistEditorOn", enabled)
         if (!enabled) showPlaylistEditor = false
         customizationVersion++
-    }
-
-    fun setAutoFailover(enabled: Boolean) {
-        autoFailoverOn = enabled
-        Store.putBool("autoFailoverOn", enabled)
     }
 
     fun setMergeFavorites(enabled: Boolean) {
@@ -650,7 +645,6 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 detail = shownItem
                 val all = catalog["live"] ?: emptyList()
                 playList = sortItems(all.filter { x -> x.group == shownItem.group && isItemVisible(x) }.map(::displayItem))
-                triedLiveVariants.clear()
                 play(shownItem)
             }
             else -> {
@@ -725,11 +719,6 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val s = srcOf(shownItem.srcId) ?: src() ?: return
         liveFormatFallbackUsed = false
         liveAutoRetryCount = 0
-        failoverInProgress = false
-        triedLiveVariants.clear()
-        if (shownItem.kind == "live") {
-            triedLiveVariants.add(shownItem.key)
-        }
         bumpView(it)
         if (s.type == "stalker") {
             viewModelScope.launch {
@@ -791,16 +780,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val scheme = runCatching { android.net.Uri.parse(req.url).scheme?.lowercase().orEmpty() }.getOrDefault("")
         if (scheme in setOf("rtmp", "rtmps", "rtmpe", "rtmpt", "rtp", "udp", "mms", "mmsh", "mmsu")) {
             releasePlayer()
-            // The video runs in its own VLC screen. Leaving `playing` set would leave an empty black
-            // player area on the detail page after that screen is closed.
+            // Leaving `playing` set would leave an empty black player area on the detail page.
             playing = null
-            getApplication<Application>().startActivity(
-                android.content.Intent(getApplication(), VlcPlayerActivity::class.java)
-                    .putExtra(VlcPlayerActivity.EXTRA_URL, req.url)
-                    .putExtra(VlcPlayerActivity.EXTRA_LIVE, req.kind == "live")
-                    .putExtra(VlcPlayerActivity.EXTRA_TITLE, req.item?.name ?: req.kind)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            message = "This stream type ($scheme://) is not supported. Ask your provider for an http/HLS link."
             return
         }
         ensurePlayer(req)
@@ -811,7 +793,13 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         if (exo != null && playerUrl == req.url) return
         releasePlayer()
         val ctx = getApplication<Application>()
-        val ds = DefaultDataSource.Factory(ctx, OkHttpDataSource.Factory(Net.client).setUserAgent(Net.UA))
+        // Live: a dead connection must fail in ~20 s instead of hanging for the 60 s catalog timeout.
+        val http = if (req.kind == "live") Net.clientFor(20) else Net.client
+        val target = splitStreamHeaders(req.url)
+        val httpFactory = OkHttpDataSource.Factory(http).setUserAgent(target.headers["User-Agent"] ?: Net.UA)
+        val extraHeaders = target.headers.filterKeys { it != "User-Agent" }
+        if (extraHeaders.isNotEmpty()) httpFactory.setDefaultRequestProperties(extraHeaders)
+        val ds = DefaultDataSource.Factory(ctx, httpFactory)
         val mode = if (smartDecoderOn && req.kind == "live") {
             Store.decoderMode(req.src?.id.orEmpty(), req.item?.group.orEmpty())
         } else "auto"
@@ -821,9 +809,36 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             "software" -> renderers.setMediaCodecSelector(decoderSelector(preferHardware = false))
             "hardware" -> renderers.setMediaCodecSelector(decoderSelector(preferHardware = true))
         }
-        val p = ExoPlayer.Builder(ctx, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(ds))
-            .build()
+        val isLive = req.kind == "live"
+        // Live TS from IPTV panels has frequent timestamp glitches; these flags make the TS
+        // extractor recover on non-IDR key frames and detect access units without AUD markers.
+        val extractors = DefaultExtractorsFactory().setTsExtractorFlags(
+            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+        )
+        val builder = ExoPlayer.Builder(ctx, renderers)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(ds, extractors))
+            .setHandleAudioBecomingNoisy(true)
+            // Without this Wi-Fi can power-save mid-stream (screen dimmed/off) and the live feed stalls.
+            .setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)
+        if (isLive) {
+            // A bigger cushion (and a bigger refill after an underrun) absorbs provider jitter,
+            // which is what makes a live match freeze and then jump.
+            builder.setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(20_000, 60_000, 3_000, 6_000)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build()
+            )
+        }
+        val p = builder.build()
+        p.setAudioAttributes(
+            androidx.media3.common.AudioAttributes.Builder()
+                .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(),
+            true
+        )
         playerUrl = req.url
         playerItem = req.item
         playerKind = req.kind
@@ -859,6 +874,20 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (playerKind == "live" && exo === p) {
+                    // Fell behind the live window (long stall/pause): just jump back to the live edge.
+                    if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                        p.seekToDefaultPosition()
+                        p.prepare()
+                        return
+                    }
+                    // A short network glitch: reconnect quietly first. Switching stream format on every
+                    // blip would restart the match for the viewer.
+                    if (playerRetries < 2 && isTransientError(error)) {
+                        handlePlaybackFailure(error, p)
+                        return
+                    }
+                }
                 // Xtream providers are inconsistent: some serve live channels only as TS,
                 // others only as HLS. Try the other standard extension once before retries.
                 val currentReq = playing
@@ -879,29 +908,19 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                         return
                     }
                 }
-                if (autoFailoverOn && currentReq != null && playerKind == "live" &&
-                    hasUntestedLiveVariants(currentReq) && !failoverInProgress && exo === p
-                ) {
-                    failoverInProgress = true
-                    viewModelScope.launch {
-                        val switched = switchToLiveVariant(currentReq, p)
-                        failoverInProgress = false
-                        if (!switched && exo === p) handlePlaybackFailure(error, p)
-                    }
-                    return
-                }
                 handlePlaybackFailure(error, p)
             }
         })
         // Live streams have no buffered timeline; non-1x playback often causes repeated stalls.
         p.setPlaybackSpeed(if (req.kind == "live") 1f else speed)
-        p.setMediaItem(MediaItem.fromUri(req.url))
+        p.setMediaItem(MediaItem.fromUri(target.url))
         p.playWhenReady = true
         exo = p
         p.prepare()
+        PlaybackService.start(ctx, req.title)
 
         // Some IPTV servers silently stop sending data without raising a player error.
-        // Watch live playback for a prolonged stall and try a lower-quality sibling first.
+        // Watch live playback for a prolonged stall and reconnect to the same channel.
         if (req.kind == "live") {
             viewModelScope.launch {
                 var lastPosition = -1L
@@ -929,16 +948,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                             unchangedSince = System.currentTimeMillis()
                         } else {
                             val stalledFor = System.currentTimeMillis() - unchangedSince
-                            if (autoFailoverOn && stalledFor >= 12_000L &&
-                                hasUntestedLiveVariants(playing ?: req) && !failoverInProgress
-                            ) {
-                                val currentReq = playing ?: req
-                                failoverInProgress = true
-                                val switched = switchToLiveVariant(currentReq, p)
-                                failoverInProgress = false
-                                if (switched) break
-                                unchangedSince = System.currentTimeMillis()
-                            } else if (stalledFor >= 20_000L) {
+                            if (stalledFor >= 15_000L) {
                                 if (liveAutoRetryCount < 5) {
                                     liveAutoRetryCount++
                                     playerError = "Live stream stopped. Reconnecting… ($liveAutoRetryCount/5)"
@@ -946,9 +956,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                                     delay((1000L * liveAutoRetryCount).coerceAtMost(5000L))
                                     if (exo === p && playing?.url == req.url && p.playWhenReady) {
                                         try {
-                                            p.prepare()
-                                            p.play()
-                                            lastPosition = p.currentPosition
+                                            reconnectLive(p)
+                                            lastPosition = -1L
                                             unchangedSince = System.currentTimeMillis()
                                         } catch (_: Exception) {
                                             playerError = "Live reconnection failed"
@@ -970,65 +979,40 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun hasUntestedLiveVariants(req: PlayReq): Boolean {
-        val item = req.item ?: return false
-        if (item.kind != "live") return false
-        val liveItems = catalog["live"].orEmpty()
-        val canonical = liveItems.firstOrNull { it.key == item.key } ?: item
-        return liveVariantCandidates(canonical, liveItems)
-            .any { it.key !in triedLiveVariants && isItemVisible(it) }
+    private fun isTransientError(error: PlaybackException): Boolean = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_TIMEOUT -> true
+        else -> false
     }
 
-    /** Silently tries lower-resolution siblings in the same source/category. */
-    private suspend fun switchToLiveVariant(req: PlayReq, oldPlayer: ExoPlayer): Boolean {
-        val displayedCurrent = req.item ?: return false
-        val liveItems = catalog["live"].orEmpty()
-        // Use the provider's original title for matching. A playlist-editor rename must not
-        // disable failover or accidentally match a different channel.
-        val current = liveItems.firstOrNull { it.key == displayedCurrent.key } ?: displayedCurrent
-        val source = req.src ?: return false
-        val candidates = liveVariantCandidates(current, liveItems)
-            .filter { it.key !in triedLiveVariants && isItemVisible(it) }
-        for (candidate in candidates) {
-            triedLiveVariants.add(candidate.key)
-            if (exo !== oldPlayer || playing?.item?.key != current.key) return false
-            try {
-                val url = if (source.type == "stalker") Stalker.resolve(source, candidate)
-                else Xtream.resolve(source, candidate)
-                // Resolving a portal stream can suspend for several seconds. Do not let a
-                // stale failover request replace a channel the user selected meanwhile.
-                if (!autoFailoverOn || exo !== oldPlayer ||
-                    playing?.item?.key != displayedCurrent.key || playing?.url != req.url
-                ) return false
-                if (url.isBlank() || url == req.url) continue
-                val shown = displayItem(candidate)
-                val next = req.copy(url = url, title = shown.name, item = shown)
-                detail = shown
-                playing = next
-                releasePlayer()
-                ensurePlayer(next)
-                return true
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-            }
-        }
-        return false
+    /**
+     * Real reconnect for a stalled live stream. ExoPlayer ignores prepare() unless the player is
+     * IDLE, so the old watchdog calls did nothing: stop first, then start again at the live edge.
+     */
+    private fun reconnectLive(p: ExoPlayer) {
+        p.stop()
+        p.seekToDefaultPosition()
+        p.prepare()
+        p.playWhenReady = true
     }
 
     private fun handlePlaybackFailure(error: PlaybackException, p: ExoPlayer) {
         if (exo !== p) return
-        // Keep retries asynchronous so the UI thread stays responsive, and show a
-        // useful reason once automatic retries have been exhausted.
-        playerError = friendlyPlaybackError(error)
+        // Keep retries asynchronous so the UI thread stays responsive. While retries remain the
+        // viewer only sees "Reconnecting"; the real reason is shown once they are used up.
         val maxRetries = if (playerKind == "live") 5 else 3
         if (playerRetries < maxRetries) {
             playerRetries++
             val attempt = playerRetries
             val wait = (1000L * attempt).coerceAtMost(5000L)
+            playerError = "Reconnecting… ($attempt/$maxRetries)"
             viewModelScope.launch {
                 delay(wait)
                 if (exo === p && playerError.isNotEmpty() && p.playWhenReady) try {
-                    playerError = "Reconnecting… ($attempt/$maxRetries)"
+                    // Without this the player resumes from its old (stale) position after an error.
+                    if (playerKind == "live") p.seekToDefaultPosition()
                     p.prepare()
                     p.play()
                 } catch (_: Exception) {
@@ -1036,6 +1020,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 }
             }
         } else {
+            playerError = friendlyPlaybackError(error)
             buffering = false
         }
     }
@@ -1044,6 +1029,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         saveCurrentProgress()
         exo?.release()
         exo = null
+        PlaybackService.stop(getApplication())
         playerUrl = ""
         playerItem = null
         playerKind = ""
@@ -1070,9 +1056,29 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         if (playerKind != "live") saveProgress(item, p.currentPosition, p.duration.coerceAtLeast(0L))
     }
 
+    private var livePausedAt = 0L
+
     fun togglePlay() {
         val p = exo ?: return
-        if (p.isPlaying) p.pause() else p.play()
+        if (p.isPlaying) {
+            livePausedAt = System.currentTimeMillis()
+            p.pause()
+            return
+        }
+        // Resuming a live channel after a pause would continue from the old moment (the match is
+        // minutes behind). Jump back to the live edge instead; plain TS has no live window, so reopen it.
+        if (playerKind == "live" && livePausedAt > 0L && System.currentTimeMillis() - livePausedAt > 3_000L) {
+            if (p.isCurrentMediaItemLive) {
+                p.seekToDefaultPosition()
+                p.play()
+            } else {
+                reconnectLive(p)
+            }
+            livePausedAt = 0L
+            return
+        }
+        livePausedAt = 0L
+        p.play()
     }
 
     fun retryPlayback() {
@@ -1144,7 +1150,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val it = p.item
         val itemJ = JSONObject().put("id", it?.id ?: "").put("kind", it?.kind ?: "").put("name", p.title)
             .put("group", it?.group ?: "").put("ext", it?.ext ?: "")
-        val data = JSONObject().put("url", p.url).put("title", p.title).put("kind", p.kind)
+        val data = JSONObject().put("url", splitStreamHeaders(p.url).url).put("title", p.title).put("kind", p.kind)
             .put("logo", it?.logo ?: "").put("ref", JSONObject().put("src", srcJ).put("item", itemJ))
         if (startSec > 0) data.put("start", startSec)
         return data
@@ -1375,8 +1381,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     private suspend fun downloadOnce(d: Download, url: String, file: File, key: String) {
         val have = if (file.exists()) file.length() else 0L
         setDl(key, progressInfo(have, d.total).copy(status = "Connecting…"))
-        val req = Request.Builder().url(url).header("User-Agent", Net.UA)
-            .apply { if (have > 0L) header("Range", "bytes=$have-") }
+        val target = splitStreamHeaders(url)
+        val req = Request.Builder().url(target.url).header("User-Agent", Net.UA)
+            .apply {
+                target.headers.forEach { (k, v) -> header(k, v) }
+                if (have > 0L) header("Range", "bytes=$have-")
+            }
             .build()
         val call = Net.client.newCall(req)
         dlCalls[key] = call
@@ -1600,7 +1610,6 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             .put("wifiOnly", wifiOnly)
             .put("smartDecoderOn", smartDecoderOn)
             .put("playlistEditorOn", playlistEditorOn)
-            .put("autoFailoverOn", autoFailoverOn)
             .put("mergeFavoritesOn", mergeFavoritesOn)
             .put("aspect", aspectMode)
             .put("speed", speed.toDouble()))
@@ -1646,7 +1655,6 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             changeWifiOnly(st.optBoolean("wifiOnly", wifiOnly))
             setSmartDecoder(st.optBoolean("smartDecoderOn", smartDecoderOn))
             setPlaylistEditor(st.optBoolean("playlistEditorOn", playlistEditorOn))
-            setAutoFailover(st.optBoolean("autoFailoverOn", autoFailoverOn))
             setMergeFavorites(st.optBoolean("mergeFavoritesOn", mergeFavoritesOn))
             changeSpeed(st.optDouble("speed", speed.toDouble()).toFloat())
             changeAspect(st.optString("aspect", aspectMode))
@@ -1769,6 +1777,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         } catch (_: Exception) {
         }
         exo = null
+        PlaybackService.stop(getApplication())
         super.onCleared()
     }
 }
