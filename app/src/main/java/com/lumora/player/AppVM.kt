@@ -78,7 +78,7 @@ private fun friendlyPlaybackError(error: PlaybackException): String {
     }
 }
 
-private fun decoderSelector(preferHardware: Boolean): MediaCodecSelector =
+private fun adaptiveSelector(mode: String, brokenHw: Set<String>): MediaCodecSelector =
     object : MediaCodecSelector {
         override fun getDecoderInfos(
             mimeType: String,
@@ -89,10 +89,10 @@ private fun decoderSelector(preferHardware: Boolean): MediaCodecSelector =
                 mimeType, requiresSecureDecoder, requiresTunnelingDecoder
             )
             if (!mimeType.startsWith("video/")) return infos
-            return if (preferHardware) {
-                infos.sortedByDescending { it.hardwareAccelerated }
-            } else {
-                infos.sortedBy { it.hardwareAccelerated }
+            return when {
+                mode == "software" || mimeType in brokenHw -> infos.sortedBy { it.hardwareAccelerated }
+                mode == "hardware" -> infos.sortedByDescending { it.hardwareAccelerated }
+                else -> infos
             }
         }
     }
@@ -805,12 +805,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             smartDecoderOn && req.kind == "live" -> Store.decoderMode(req.src?.id.orEmpty(), req.item?.group.orEmpty())
             else -> "auto"
         }
+        val brokenHw = Store.getString("hwBrokenMimes", "").split(',').filter { it.isNotBlank() }.toSet()
         val renderers = DefaultRenderersFactory(ctx)
             .setEnableDecoderFallback(true)
-        when (mode) {
-            "software" -> renderers.setMediaCodecSelector(decoderSelector(preferHardware = false))
-            "hardware" -> renderers.setMediaCodecSelector(decoderSelector(preferHardware = true))
-        }
+            .forceDisableMediaCodecAsynchronousQueueing()
+            .setMediaCodecSelector(adaptiveSelector(mode, brokenHw))
         val isLive = req.kind == "live"
         // Live TS from IPTV panels has frequent timestamp glitches; these flags make the TS
         // extractor recover on non-IDR key frames and detect access units without AUD markers.
@@ -924,8 +923,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             var lastFrames = -1
             var frozenSince = 0L
+            var saved = false
             while (exo === p && playerUrl == req.url) {
-                delay(2000L)
+                delay(1000L)
                 if (exo !== p || playerUrl != req.url) break
                 if (!p.isPlaying || !p.currentTracks.isTypeSelected(androidx.media3.common.C.TRACK_TYPE_VIDEO)) {
                     lastFrames = -1
@@ -936,13 +936,22 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 counters.ensureUpdated()
                 val frames = counters.renderedOutputBufferCount
                 val now = System.currentTimeMillis()
-                if (frames != lastFrames) {
+                if (lastFrames < 0 || frames - lastFrames > 2) {
+                    if (lastFrames >= 0 && softwareForced.contains(req.url) && !saved) {
+                        val mime = p.videoFormat?.sampleMimeType
+                        if (mime != null) {
+                            val set = Store.getString("hwBrokenMimes", "").split(',').filter { it.isNotBlank() }.toMutableSet()
+                            set.add(mime)
+                            Store.putString("hwBrokenMimes", set.joinToString(","))
+                            saved = true
+                        }
+                    }
                     lastFrames = frames
                     frozenSince = now
                     continue
                 }
                 if (frozenSince == 0L) frozenSince = now
-                if (now - frozenSince >= 5000L) {
+                if (now - frozenSince >= 3000L) {
                     if (!softwareForced.add(req.url)) break
                     val position = p.currentPosition
                     val cur = playing ?: break
