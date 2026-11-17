@@ -11,6 +11,31 @@ Lumore gives you a fast, good-looking interface for your own IPTV service — li
 series from Xtream Codes, a Stalker portal or an M3U/M3U8 playlist. Lumore does not provide, host
 or distribute any channels, movies or subscriptions.
 
+## What is new in 1.9.0
+
+- **Four new themes** - Lumore AMOLED (true black), Lumore Ocean (teal glass), Lumore Sunset (warm widescreen)
+  and Lumore Rose (light blush glass). There are now 17 themes. Existing theme numbers are unchanged, so saved
+  themes and backups keep working.
+- **Theme polish** - every theme now has its own secondary accent, a matching corner style for dialogs, chips
+  and fields, a tagline, and a richer preview in Settings. Hard-coded greys that were unreadable on the light
+  themes now follow the theme.
+- **Fixes** - switching or deleting the active source no longer leaves a stream playing with no screen; the
+  Neon "Favorites" button opens Favorites; the video-size setting can no longer hang; the Add source dialog
+  scrolls on small screens; the TV link server only listens while a TV is paired; progress is no longer
+  rewritten while paused.
+- **More fixes** - a provider sending a rating of "NaN" could crash saving a favorite; Settings re-queried the
+  provider every time a source row scrolled into view; downloads of different M3U titles from one server could
+  overwrite each other (file names now include a hash of the item id); the TV link server leaked a socket each
+  time the port was busy; the VLC player resumed after a manual pause and showed the stream URL (with the
+  account password) when there was no title.
+- **TV app fixes** - the programme-guide parser could freeze the TV on large guides and never refreshed after its
+  first load; M3U titles containing quotes (Rock "n" Roll) lost their name; `#EXTGRP` groups were ignored; a
+  failed storage write (full disk) silently lost sources and settings, and an older write could overwrite a newer
+  one; the version string now matches `config.xml`.
+- **Cleanup** - removed the unused sharpen effect and its media3-effect dependency, the unused VIBRATE
+  permission, the duplicated downloads list and empty Subtitles section in Settings, and leftover Capacitor
+  and old web files that nothing used.
+
 ## What is new in 1.8.2
 
 - Advanced decoder selection with per-category hardware/software preferences.
@@ -63,7 +88,7 @@ or distribute any channels, movies or subscriptions.
 - Optional Wi-Fi-only downloads, progress in the top bar and a dedicated Downloads screen.
 
 **Personalization**
-- 3 base themes + 7 photo themes + 3 themed layouts = **13 themes**.
+- 3 base themes + 7 photo themes + 7 themed layouts = **17 themes**.
 - Accent colour, poster size (compact/normal/large) and sort order (count / A–Z, plus
   latest/oldest/rating/name inside categories).
 - Favorites and continue-watching stored **per source**, so accounts never mix.
@@ -91,7 +116,7 @@ or distribute any channels, movies or subscriptions.
 |---|---|
 | Android / Android TV app | Android 7.0 (API 24) and newer |
 | Samsung TV app | Tizen 5.0 and newer |
-| Phone companion app | Android (legacy Capacitor build) |
+| Phone web app (`phone-app-source`) | Single-file HTML app, open `index.html` |
 
 ## Build
 

@@ -58,7 +58,7 @@ object TvLink {
     /** Safe to call many times (activity recreation, process restore, resume). */
     fun init() {
         if (loaded.compareAndSet(false, true)) load()
-        startServer()
+        if (tvs.isNotEmpty()) startServer()
         if (ticking.compareAndSet(false, true)) {
             scope.launch {
                 while (isActive) {
@@ -175,6 +175,7 @@ object TvLink {
             active = id
         }
         save()
+        startServer()
         ping(id)
         emit()
         return id
@@ -232,8 +233,9 @@ object TvLink {
         if (!serving.compareAndSet(false, true)) return
         thread(isDaemon = true, name = "lumora-lan") {
             while (true) {
+                // The socket is closed on every failure; before, each failed bind (port busy) leaked one.
+                val ss = ServerSocket()
                 try {
-                    val ss = ServerSocket()
                     ss.reuseAddress = true
                     ss.bind(InetSocketAddress(PORT))
                     while (true) {
@@ -248,6 +250,8 @@ object TvLink {
                         }
                     }
                 } catch (_: Exception) {
+                } finally {
+                    try { ss.close() } catch (_: Exception) { }
                 }
                 try {
                     Thread.sleep(2000)

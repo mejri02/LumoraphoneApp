@@ -41,7 +41,7 @@ import kotlin.coroutines.coroutineContext
 // ======================= HOME =======================
 
 @Composable
-fun HomeTab(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) {
+fun HomeTab(vm: AppVM, onSeeAll: () -> Unit, onFavorites: () -> Unit, onAddSource: () -> Unit) {
     LaunchedEffect(vm.activeSrc) {
         vm.load("live")
         vm.load("vod")
@@ -50,7 +50,7 @@ fun HomeTab(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) {
     when (currentLayout()) {
         UiLayout.CINEMA -> HomeCinema(vm, onSeeAll, onAddSource)
         UiLayout.GLASS -> HomeGlass(vm, onSeeAll, onAddSource)
-        UiLayout.NEON -> HomeNeon(vm, onSeeAll, onAddSource)
+        UiLayout.NEON -> HomeNeon(vm, onSeeAll, onFavorites, onAddSource)
         else -> HomeClassic(vm, onSeeAll, onAddSource)
     }
 }
@@ -99,14 +99,11 @@ private fun homeData(vm: AppVM): HomeData {
 
 @Composable
 private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) {
-    val cw = vm.continueWatching()
-    val live = vm.visibleItems("live")
-    val vod = vm.visibleItems("vod")
-    val ser = vm.visibleItems("series")
-    val channels = vm.mostViewed().map { v -> vm.displayItem(v.item) }.filter(vm::isItemVisible)
-        .ifEmpty { live.take(12) }.filter { c -> !vm.locked(c.group) }
-    val movies = homeHighlights(vod, vm.unlocked, vm.pin)
-    val shows = homeHighlights(ser, vm.unlocked, vm.pin)
+    val h = homeData(vm)
+    val cw = h.cw
+    val channels = h.channels
+    val movies = h.movies
+    val shows = h.shows
     val busy = vm.isLoading("live") || vm.isLoading("vod") || vm.isLoading("series")
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -118,7 +115,7 @@ private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit
                     .padding(22.dp)
             ) {
                 Text("Welcome to Lumore", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("Add your Xtream, Stalker or M3U source to start watching.", Modifier.padding(top = 6.dp, bottom = 14.dp), color = Color(0xFFD5D7E0))
+                Text("Add your Xtream, Stalker or M3U source to start watching.", Modifier.padding(top = 6.dp, bottom = 14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Button(onClick = onAddSource) { Text("Add source") }
             }
         }
@@ -233,9 +230,9 @@ private fun GroupCard(g: GroupInfo, kind: String, icon: ImageVector, all: Boolea
                 if (all) "All titles" else g.name.ifBlank { "Uncategorized" }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
-            Text("${g.count} items", fontSize = 13.sp, color = Color(0xFF8E92A0), modifier = Modifier.padding(top = 2.dp))
+            Text("${g.count} items", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
         }
-        Icon(Icons.Default.ChevronRight, null, tint = Color(0xFF6B6F7C))
+        Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -273,7 +270,7 @@ fun CatalogTab(vm: AppVM) {
                         loading && all.isNotEmpty() -> "Updating…"
                         updated > 0L -> "Updated " + DateUtils.getRelativeTimeSpanString(updated, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
                         else -> " "
-                    }, fontSize = 12.sp, color = Color(0xFF8E92A0)
+                    }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             IconButton(onClick = { vm.load(kind, force = true) }) {
@@ -294,9 +291,9 @@ fun CatalogTab(vm: AppVM) {
                         .clickable { k = i; gq = "" }.padding(vertical = 10.dp),
                     horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(p.third, null, tint = if (on) Color.White else Color(0xFF8E92A0), modifier = Modifier.size(17.dp))
+                    Icon(p.third, null, tint = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(p.second, fontSize = 13.sp, color = if (on) Color.White else Color(0xFFB8BBC6), fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                    Text(p.second, fontSize = 13.sp, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
                 }
             }
         }
@@ -428,7 +425,7 @@ fun CategoryScreen(vm: AppVM, ref: GroupRef) {
         if (!filtered.ready) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         } else if (filtered.items.isEmpty()) {
-            EmptyState(if (favoritesOnly) "No favorite channels" else "No channels found", if (favoritesOnly) "Mark channels as favorites to find them here" else "Try another search or category")
+            EmptyState(if (favoritesOnly) "No favorites here" else "Nothing found", if (favoritesOnly) "Star titles to find them here" else "Try another search or category")
         } else {
             PosterGrid(vm, filtered.items, Modifier.weight(1f), preserveOrder = ref.kind == "live")
         }
@@ -579,6 +576,7 @@ private fun SearchRow(vm: AppVM, it: Item, onOpen: () -> Unit = { vm.open(it) })
 
 @Composable
 private fun WideRail(vm: AppVM, items: List<Item>, kicker: String? = null) {
+    val progressByKey = remember(vm.progress.toList()) { vm.progress.associateBy { it.item.key } }
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -588,7 +586,7 @@ private fun WideRail(vm: AppVM, items: List<Item>, kicker: String? = null) {
             WideCard(
                 item = item,
                 kicker = kicker ?: if (item.kind == "live") "LIVE" else null,
-                progress = vm.progress.firstOrNull { it.item.key == item.key }
+                progress = progressByKey[item.key]
                     ?.let { p -> if (p.dur > 0) p.pos.toFloat() / p.dur.toFloat() else -1f } ?: -1f,
                 onClick = { vm.open(item, auto = true) }
             )
@@ -720,7 +718,7 @@ private fun HomeGlass(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) 
 
 /** Dark dashboard with big numbers and a live mosaic. */
 @Composable
-private fun HomeNeon(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) {
+private fun HomeNeon(vm: AppVM, onSeeAll: () -> Unit, onFavorites: () -> Unit, onAddSource: () -> Unit) {
     val h = homeData(vm)
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
@@ -735,7 +733,7 @@ private fun HomeNeon(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatTile("Channels", vm.visibleItems("live").size.toString(), Icons.Default.LiveTv, primary, Modifier.weight(1f)) { onSeeAll() }
                 StatTile("Movies", vm.visibleItems("vod").size.toString(), Icons.Default.Movie, secondary, Modifier.weight(1f)) { onSeeAll() }
-                StatTile("Series", vm.visibleItems("series").size.toString(), Icons.Default.Subscriptions, Color(0xFF22D3EE), Modifier.weight(1f)) { onSeeAll() }
+                StatTile("Series", vm.visibleItems("series").size.toString(), Icons.Default.Subscriptions, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f)) { onSeeAll() }
             }
         }
         if (vm.sources.isEmpty()) item {
@@ -747,7 +745,7 @@ private fun HomeNeon(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 NeonAction("Downloads", Icons.Default.Download) { vm.showDownloads = true }
-                NeonAction("Favorites", Icons.Default.Star) { onSeeAll() }
+                NeonAction("Favorites", Icons.Default.Star) { onFavorites() }
             }
         }
         if (h.channels.isNotEmpty()) {

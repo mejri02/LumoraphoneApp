@@ -34,7 +34,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.border
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -114,7 +113,7 @@ class MainActivity : ComponentActivity() {
                 c.isAppearanceLightNavigationBars = if (splash) false else spec.isLight
             }
             CompositionLocalProvider(LocalThemeSpec provides spec) {
-                MaterialTheme(colorScheme = spec.scheme) {
+                MaterialTheme(colorScheme = spec.scheme, shapes = spec.shapes) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         Box(Modifier.fillMaxSize()) {
                             Root(vm)
@@ -221,7 +220,7 @@ fun TopBar(vm: AppVM, onRemote: () -> Unit, onCast: () -> Unit, onDownloads: () 
                 Icon(
                     Icons.Default.Cast, "Cast",
                     tint = when {
-                        !vm.castOn -> Color.Gray
+                        !vm.castOn -> MaterialTheme.colorScheme.onSurfaceVariant
                         tv != null -> primary
                         else -> MaterialTheme.colorScheme.onSurface
                     }
@@ -324,7 +323,7 @@ fun Root(vm: AppVM) {
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
                 when (tab) {
-                    0 -> HomeTab(vm, onSeeAll = { tab = 1 }, onAddSource = { vm.showSettings = true })
+                    0 -> HomeTab(vm, onSeeAll = { tab = 1 }, onFavorites = { tab = 2 }, onAddSource = { vm.showSettings = true })
                     1 -> CatalogTab(vm)
                     2 -> FavoritesTab(vm)
                     3 -> SearchTab(vm)
@@ -406,7 +405,7 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
             if (sourcesOpen) items(vm.sources.toList()) { s ->
                 val on = s.id == vm.activeSrc
                 LaunchedEffect(s.id, s.url, s.user, s.pass, s.type) {
-                    if (on) vm.refreshAccountInfo(s, force = true)
+                    if (on) vm.refreshAccountInfo(s)
                 }
                 // Must be the exact key the view-model stores account info under (it also hashes mac and
                 // proxy, so rebuilding it here by hand never matched and the expiry was never shown).
@@ -424,7 +423,7 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                             Text(
                                 vm.accountExpiry[expiryKey] ?: "Subscription info not loaded",
                                 fontSize = 12.sp,
-                                color = if ((vm.accountExpiry[expiryKey] ?: "").startsWith("Expired")) Color(0xFFFF6B6B) else Color.Gray
+                                color = if ((vm.accountExpiry[expiryKey] ?: "").startsWith("Expired")) Color(0xFFFF6B6B) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             vm.accountStatus[expiryKey]?.let { status ->
                                 Text("Status: $status", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -493,9 +492,7 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                     Text("Video size in the player", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(listOf("fit" to "Fit", "zoom" to "Zoom", "fill" to "Stretch")) { (mode, label) ->
-                            FilterChip(vm.aspectMode == mode, {
-                                while (vm.aspectMode != mode) vm.cycleAspect()
-                            }, { Text(label) })
+                            FilterChip(vm.aspectMode == mode, { vm.changeAspect(mode) }, { Text(label) })
                         }
                     }
                 }
@@ -561,23 +558,23 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                 CollapseHeader("Themes", cur, themesOpen) { themesOpen = !themesOpen }
             }
             if (themesOpen) item {
+                val accentColor = Color(vm.accentInt())
+                val current = themeAt(vm.themeIdx, accentColor)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        item { ThemeThumb("Cinema Dark", null, Color(0xFF09090E), vm.themeIdx == 0) { vm.changeTheme(0) } }
-                        item { ThemeThumb("Midnight Blue", null, Color(0xFF06111F), vm.themeIdx == 1) { vm.changeTheme(1) } }
-                        item { ThemeThumb("Light Premium", null, Color(0xFFF7F8FC), vm.themeIdx == 2) { vm.changeTheme(2) } }
-                        itemsIndexed(IMAGE_THEMES) { i, t ->
-                            ThemeThumb(t.name, t.img, t.scheme.background, vm.themeIdx == BASE_THEMES + i) { vm.changeTheme(BASE_THEMES + i) }
-                        }
-                        itemsIndexed(NEW_THEMES) { i, t ->
-                            ThemeThumb(
-                                t.name, t.img, t.scheme.background,
-                                vm.themeIdx == BASE_THEMES + IMAGE_THEMES.size + i,
-                                gradient = t.gradient
-                            ) { vm.changeTheme(BASE_THEMES + IMAGE_THEMES.size + i) }
+                        items((0 until THEME_COUNT).toList()) { i ->
+                            ThemeThumb(themeAt(i, accentColor), vm.themeIdx == i) { vm.changeTheme(i) }
                         }
                     }
-                    Text("Themes also change the home-screen layout (Classic, Cinema, Glass or Neon). Your original theme remains available.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(current.name, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        (if (current.tagline.isNotBlank()) current.tagline + " · " else "") + current.layoutLabel,
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Themes also change the home-screen layout (Classic, Cinema, Glass or Neon). The accent color applies to the three base themes.",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
             if (themesOpen) item {
@@ -591,13 +588,15 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                     }
                 }
             }
-            item { SettingHeader("Subtitles") }
-            item { Text("Load subtitle files (.srt or .vtt) directly from the player. No API key or online account is needed.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(4.dp)) }
             item { SettingHeader("Downloads (offline)") }
             item { SwitchRow("Download only on Wi-Fi", vm.wifiOnly) { v -> vm.changeWifiOnly(v) } }
             item { Text("Saves mobile data. A download waits (or pauses if the network drops) until Wi-Fi is back, then continues when you tap it.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp) }
-            if (vm.downloads.isEmpty()) item { Text("No downloads yet. Open a movie or episode and tap Download.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp) }
-            items(vm.downloads.toList()) { d -> DownloadRow(vm, d) }
+            item {
+                ActionRow(
+                    "Open downloads",
+                    if (vm.downloads.isEmpty()) "Nothing downloaded yet" else "${vm.downloads.size} item(s) on this phone"
+                ) { vm.showSettings = false; vm.showDownloads = true }
+            }
             item { SettingHeader("Parental control") }
             item {
                 ActionRow(
@@ -616,6 +615,7 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                     pending = ConfirmReq("Clear favorites?", "All favorites of this account will be removed.", "Clear") { vm.clearFavs() }
                 }
             }
+            item { ActionRow("Clear search history", "Forgets your recent searches") { vm.clearRecentSearches() } }
             item { SettingHeader("Backup") }
             item { ActionRow("Export backup", "Save sources, favorites, progress and settings as a JSON file") { exportPicker.launch("lumora-backup.json") } }
             item {
@@ -644,7 +644,6 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                     )
                 }
             }
-            item { ActionRow("Clear search history", "Forgets your recent searches") { vm.clearRecentSearches() } }
             item {
                 val ctx = LocalContext.current
                 val crash = remember { java.io.File(ctx.filesDir, "crash.log") }
@@ -679,23 +678,37 @@ fun ConfirmDialog(title: String, text: String, label: String, onConfirm: () -> U
     )
 }
 
-/** Small preview card for a theme: its picture (or plain color) with the name under it. */
+/** Small preview card for a theme: its picture, gradient or plain colours, with the name under it. */
 @Composable
-fun ThemeThumb(name: String, img: Int?, color: Color, selected: Boolean, gradient: List<Color>? = null, onClick: () -> Unit) {
+fun ThemeThumb(spec: ThemeSpec, selected: Boolean, onClick: () -> Unit) {
     val border = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
+    val shape = RoundedCornerShape(12.dp)
+    val bg = spec.scheme.background
+    val fill = spec.gradient?.let { Brush.linearGradient(it) }
+        ?: Brush.linearGradient(listOf(bg, spec.scheme.surface))
     Column(Modifier.width(84.dp).clickable { onClick() }, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(0.62f).clip(RoundedCornerShape(12.dp)).background(color)
-                .border(3.dp, border, RoundedCornerShape(12.dp))
+            Modifier.fillMaxWidth().aspectRatio(0.62f).clip(shape).background(fill)
+                .border(3.dp, border, shape)
         ) {
-            if (img != null) {
+            if (spec.img != null) {
                 androidx.compose.foundation.Image(
-                    painterResource(img), name, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                    painterResource(spec.img), spec.name, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                )
+            }
+            // A tiny mock card and accent dot show the colours and corner style of the theme.
+            Column(Modifier.align(Alignment.BottomStart).padding(8.dp)) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(spec.scheme.primary))
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(14.dp)
+                        .clip(RoundedCornerShape(spec.corner * 0.35f))
+                        .background(spec.scheme.surfaceVariant.copy(alpha = 0.9f))
                 )
             }
         }
         Text(
-            name, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            spec.name, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp)
         )
@@ -850,7 +863,7 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
         onDismissRequest = close,
         title = { Text(if (exists) "Edit source" else "Add source") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box {
                     OutlinedButton(onClick = { menu = true }, Modifier.fillMaxWidth()) {
                         Text(when (type) { "xtream" -> "Xtream Codes"; "stalker" -> "Stalker Portal"; else -> "M3U playlist URL" })
@@ -895,7 +908,7 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
         },
         confirmButton = {
             Row {
-                TextButton(onClick = {
+                TextButton(enabled = !testing, onClick = {
                     testing = true
                     result = ""
                     vm.test(build()) { err ->
@@ -989,7 +1002,7 @@ fun CastSheet(vm: AppVM, close: () -> Unit) {
                             Text(t.name)
                             Text(
                                 (if (t.online) "Online" else "Offline") + " · " + t.label,
-                                fontSize = 11.sp, color = if (t.online) Color(0xFF4ADE80) else Color.Gray
+                                fontSize = 11.sp, color = if (t.online) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         IconButton(onClick = { TvLink.remove(t.id) }) { Icon(Icons.Default.Delete, "Remove") }

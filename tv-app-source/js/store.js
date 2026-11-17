@@ -46,15 +46,28 @@ var Store = (function () {
     }
 
     function get(key) {
+        // A value still waiting to be committed is newer than what the database holds.
+        if (mem[key] !== undefined) return Promise.resolve(mem[key]);
         return run('readonly', function (st) { return st.get(key); }).then(function (v) {
-            return v !== undefined ? v : (mem[key] !== undefined ? mem[key] : null);
+            return v !== undefined ? v : null;
         });
     }
 
     function set(key, value) {
         mem[key] = value;
-        return run('readwrite', function (st) { st.put(value, key); return null; }).then(function () {
-            return open().then(function (db) { if (db) delete mem[key]; });
+        return open().then(function (db) {
+            if (!db) return undefined;
+            return new Promise(function (resolve) {
+                try {
+                    var tx = db.transaction('kv', 'readwrite');
+                    tx.objectStore('kv').put(value, key);
+                    // The in-memory copy is dropped only after a successful commit (and only if it is
+                    // still this value). Before, a failed write (e.g. full storage) silently lost
+                    // sources and settings, and an older write could delete a newer pending value.
+                    tx.oncomplete = function () { if (mem[key] === value) delete mem[key]; resolve(); };
+                    tx.onerror = tx.onabort = function () { resolve(); };
+                } catch (e) { resolve(); }
+            });
         });
     }
 

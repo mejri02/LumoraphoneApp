@@ -36,8 +36,8 @@ fun PlaylistEditorScreen(vm: AppVM, onClose: () -> Unit) {
     }
 
     val all = vm.catalog[kind].orEmpty()
-    val grouped = all.groupBy { it.group }.entries
-        .sortedBy { groupName(it.key).lowercase() }
+    val allGroups = remember(all) { all.groupBy { it.group }.entries.sortedBy { groupName(it.key).lowercase() } }
+    val grouped = allGroups
         .filter { (group, items) ->
             query.isBlank() ||
                 groupName(group).contains(query.trim(), true) ||

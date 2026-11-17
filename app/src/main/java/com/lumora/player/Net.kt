@@ -69,9 +69,6 @@ object Net {
             m.contains("Invalid response")
     }
 
-    /** True for failures the user can fix by checking the network/address (used for friendly retries). */
-    fun isNetworkError(e: Throwable): Boolean = e is IOException
-
     /** Turns low-level socket failures into messages a viewer can understand. */
     fun friendly(e: IOException): String {
         val m = (e.message ?: "").lowercase()

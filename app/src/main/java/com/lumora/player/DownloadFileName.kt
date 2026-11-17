@@ -20,8 +20,10 @@ internal fun downloadFileName(item: Item): String {
         ?.lowercase(Locale.ROOT)
         ?: "mp4"
     val sourceHash = MessageDigest.getInstance("SHA-256")
-        .digest(item.srcId.toByteArray(Charsets.UTF_8))
-        .take(4)
+        // Hash the item id too: M3U ids are whole URLs, so the 40-character prefix alone is often
+        // identical for different titles of the same server and two downloads overwrote each other.
+        .digest("${item.srcId}|${item.id}".toByteArray(Charsets.UTF_8))
+        .take(6)
         .joinToString("") { "%02x".format(it) }
 
     return "${title}_${kind}_${id}_$sourceHash.$extension"

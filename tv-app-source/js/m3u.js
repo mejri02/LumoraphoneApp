@@ -4,6 +4,7 @@ var M3U = (function () {
     var loading = {};
     var epgUrls = {};
     var epgMem = {};
+    var epgMemAt = {};
     var epgJobs = {};
     var EPG_KEEP = 3;
 
@@ -57,6 +58,9 @@ var M3U = (function () {
         (function slice() {
             var t0 = Date.now();
             while (pos < text.length) {
+                // Checked first: the many 'continue' branches below used to skip it, so a big guide
+                // full of unwanted channels never yielded to the UI.
+                if (Date.now() - t0 > 12) break;
                 var a = text.indexOf('<programme', pos);
                 if (a === -1) { pos = text.length; break; }
                 var b = text.indexOf('</programme>', a);
@@ -77,7 +81,6 @@ var M3U = (function () {
                 if (!title) continue;
                 var list = map[cm[1]] || (map[cm[1]] = []);
                 list.push({ s: start, e: stop || start + 3600000, t: title.slice(0, 120) });
-                if (Date.now() - t0 > 12) break;
             }
             if (pos < text.length) { setTimeout(slice, 0); return; }
             Object.keys(map).forEach(function (k) {
@@ -111,6 +114,7 @@ var M3U = (function () {
             });
         }).then(function (map) {
             epgMem[src.id] = map || {};
+            epgMemAt[src.id] = Date.now();
             return epgMem[src.id];
         });
         epgJobs[src.id] = p;
@@ -168,6 +172,9 @@ var M3U = (function () {
     function epg(src, ch, live) {
         if (!ch || !ch.tvgId) return Promise.resolve(null);
         var have = epgMem[src.id];
+        var ttl = (window.CONFIG && CONFIG.EPG_TTL_MS) || 21600000;
+        // The kept programmes run out after a few hours, so an old guide must be fetched again.
+        if (have && Date.now() - (epgMemAt[src.id] || 0) > ttl) have = null;
         if (have) return Promise.resolve(have[ch.tvgId] ? pick(have[ch.tvgId]) : null);
         var wanted = {};
         (live || []).forEach(function (it) { if (it.tvgId) wanted[it.tvgId] = 1; });
@@ -182,6 +189,7 @@ var M3U = (function () {
         Catalog.forget(id);
         delete epgUrls[id];
         delete epgMem[id];
+        delete epgMemAt[id];
         Store.delPrefix('t:m3uepg:' + id);
     }
 

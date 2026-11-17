@@ -388,6 +388,13 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun selectSource(id: String) {
         cancelDetailRequest()
+        // A stream from the previous account must not keep playing with no screen to control it.
+        sleepJob?.cancel()
+        sleepAt = 0L
+        releasePlayer()
+        playing = null
+        full = false
+        minimized = false
         activeSrc = id
         Store.migrate(id)
         Store.putString("activeSrc", id)
@@ -436,7 +443,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun refreshAccountInfo(s: Source, force: Boolean = false) {
         if (s.type != "xtream") return
         val key = sourceCacheKey(s)
-        if (!force && accountExpiry.containsKey(key)) return
+        // Already known (or loading): do not hit the provider again. Only a failed lookup is retried.
+        if (!force && accountExpiry[key]?.let { it != "Could not load expiry" } == true) return
         accountExpiry[key] = "Loading subscription…"
         viewModelScope.launch {
             try {
@@ -1743,7 +1751,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             while (true) {
                 delay(1000L)
                 n++
-                if (n % 5 == 0) saveCurrentProgress()
+                if (n % 5 == 0 && isPlaying) saveCurrentProgress()
             }
         }
     }

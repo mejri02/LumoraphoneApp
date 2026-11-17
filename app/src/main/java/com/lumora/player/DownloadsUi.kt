@@ -84,7 +84,7 @@ fun DownloadsScreen(vm: AppVM) {
                 Text("Downloads", fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 if (vm.downloads.isNotEmpty()) {
                     val used = vm.downloads.sumOf { d -> vm.dlInfo[d.item.key]?.done ?: 0L }
-                    Text("${vm.downloads.size} item(s) · ${fmtBytes(used)} used", fontSize = 12.sp, color = Color.Gray)
+                    Text("${vm.downloads.size} item(s) · ${fmtBytes(used)} used", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -119,7 +119,7 @@ fun DownloadRow(vm: AppVM, d: Download) {
                 Text(
                     info?.status ?: "Preparing…",
                     fontSize = 12.sp,
-                    color = if (info?.failed == true) Color(0xFFFF6B6B) else Color.Gray
+                    color = if (info?.failed == true) Color(0xFFFF6B6B) else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             when {
@@ -140,7 +140,7 @@ fun DownloadRow(vm: AppVM, d: Download) {
             }
             Text(
                 "${info.percent}% · ${fmtBytes(info.done)} / ${fmtBytes(info.total)}",
-                fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 4.dp)
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)
             )
         }
     }

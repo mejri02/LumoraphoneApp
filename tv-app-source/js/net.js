@@ -267,14 +267,22 @@ var Net = (function () {
             var optUa = '';
             var optRef = '';
             var epgUrl = '';
+            var grp = '';
 
             function info(line) {
                 var attrs = {};
                 var m;
                 ATTR_RE.lastIndex = 0;
                 while ((m = ATTR_RE.exec(line))) attrs[m[1].toLowerCase()] = m[2];
-                var start = line.lastIndexOf('"') + 1;
-                var comma = line.indexOf(',', start);
+                // The title starts after the first comma that is outside quotes. Using the last quote
+                // in the line broke names that themselves contain quotes, e.g. Rock "n" Roll.
+                var comma = -1;
+                var inQ = false;
+                for (var ci = 0; ci < line.length; ci++) {
+                    var cc = line.charCodeAt(ci);
+                    if (cc === 34) inQ = !inQ;
+                    else if (cc === 44 && !inQ) { comma = ci; break; }
+                }
                 var name = comma >= 0 ? line.slice(comma + 1).trim() : '';
                 return {
                     name: name || attrs['tvg-name'] || 'Unknown',
@@ -356,10 +364,15 @@ var Net = (function () {
                             if (c === 35) {
                                 if (line.indexOf('#EXTINF') === 0) pending = info(line);
                                 else if (line.indexOf('#EXTVLCOPT:') === 0) vlcOpt(line);
+                                else if (line.indexOf('#EXTGRP:') === 0) {
+                                    grp = line.slice(8).trim();
+                                    if (pending && pending.group === 'Uncategorized' && grp) pending.group = grp;
+                                }
                                 else if (line.indexOf('#EXTM3U') === 0) header(line);
                             } else {
                                 if (URL_OK.test(line)) {
-                                    var base = pending || { name: line, group: 'Uncategorized', logo: '' };
+                                    var base = pending || { name: line, group: grp || 'Uncategorized', logo: '' };
+                                    if (base.group === 'Uncategorized' && grp) base.group = grp;
                                     if (optUa) base.ua = optUa;
                                     if (optRef) base.referer = optRef;
                                     add(base, line);

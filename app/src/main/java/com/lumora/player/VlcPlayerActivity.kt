@@ -38,6 +38,7 @@ class VlcPlayerActivity : Activity() {
     private lateinit var time: TextView
     private var live = true
     private var seeking = false
+    private var resumeOnStart = false
     private var multicastLock: WifiManager.MulticastLock? = null
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
@@ -73,7 +74,7 @@ class VlcPlayerActivity : Activity() {
             setBackgroundColor(0x99000000.toInt())
         }
         val heading = TextView(this).apply {
-            text = title.ifBlank { url }
+            text = title.ifBlank { Uri.parse(url).host ?: "Stream" }
             setTextColor(-1); textSize = 15f; maxLines = 1
         }
         status = TextView(this).apply {
@@ -188,12 +189,17 @@ class VlcPlayerActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
-        if (::mediaPlayer.isInitialized) mediaPlayer.pause()
+        if (::mediaPlayer.isInitialized) {
+            // Only resume later what was actually playing; a manual pause must stay paused.
+            resumeOnStart = mediaPlayer.isPlaying
+            mediaPlayer.pause()
+        }
     }
 
     override fun onStart() {
         super.onStart()
-        if (::mediaPlayer.isInitialized && !isFinishing) mediaPlayer.play()
+        if (resumeOnStart && ::mediaPlayer.isInitialized && !isFinishing) mediaPlayer.play()
+        resumeOnStart = false
     }
 
     override fun onDestroy() {

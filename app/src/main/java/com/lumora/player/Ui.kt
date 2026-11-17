@@ -3,7 +3,6 @@
 package com.lumora.player
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -40,15 +39,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.windowInsetsPadding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun accent2(): Color = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.primary, Color(0xFF8B5CF6), 0.55f)
+fun accent2(): Color = MaterialTheme.colorScheme.tertiary
 
 @Composable
 fun sectionGradient(): Brush = Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary, accent2()))
@@ -290,6 +285,7 @@ fun PosterGrid(
             gridCatalogItems(list, selectedSort, preserveOrder)
         }
     }
+    val progressByKey = remember(vm.progress.toList()) { vm.progress.associateBy { it.item.key } }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minTile),
         modifier = modifier.fillMaxSize(),
@@ -298,7 +294,7 @@ fun PosterGrid(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         items(sorted, key = { it.key }) { item ->
-            val prog = vm.progress.firstOrNull { it.item.key == item.key }
+            val prog = progressByKey[item.key]
             PosterCard(
                 item = item,
                 progress = if (prog != null && prog.dur > 0) (prog.pos.toFloat() / prog.dur.toFloat()).coerceIn(0f, 1f) else -1f,
