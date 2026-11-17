@@ -44,7 +44,10 @@ object Vault {
         }
     }
 
-    fun decrypt(stored: String): String {
+    fun isEncrypted(stored: String) = stored.startsWith(PREFIX)
+
+    /** Returns the plain text, or null when [stored] is encrypted and could not be decrypted. */
+    fun decryptOrNull(stored: String): String? {
         if (!stored.startsWith(PREFIX)) return stored
         return try {
             val raw = Base64.decode(stored.removePrefix(PREFIX), Base64.NO_WRAP)
@@ -52,7 +55,9 @@ object Vault {
             c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw, 0, 12))
             String(c.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
         } catch (_: Exception) {
-            ""
+            null
         }
     }
+
+    fun decrypt(stored: String): String = decryptOrNull(stored) ?: ""
 }

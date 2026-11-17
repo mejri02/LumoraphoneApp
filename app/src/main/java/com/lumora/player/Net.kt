@@ -10,8 +10,9 @@ import java.util.concurrent.TimeUnit
 
 object Net {
     const val UA = "VLC/3.0.20 LibVLC/3.0.20"
+    private const val MAX_TEXT_BYTES = 32L * 1024 * 1024
 
-    val client: OkHttpClient = OkHttpClient.Builder()
+    private val strict: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -19,14 +20,38 @@ object Net {
         .retryOnConnectionFailure(true)
         .build()
 
+    /**
+     * Opt-in (Settings > Advanced): many IPTV panels use self-signed or expired certificates. When the
+     * setting is on, provider requests accept any certificate. Requests made with `strictTls = true`
+     * (the Stalker relay) always keep full certificate checking.
+     */
+    @Volatile
+    var allowInsecureTls = false
+
+    private val insecure: OkHttpClient by lazy {
+        val trustAll = object : javax.net.ssl.X509TrustManager {
+            override fun checkClientTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) {}
+            override fun checkServerTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) {}
+            override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = emptyArray()
+        }
+        val ctx = javax.net.ssl.SSLContext.getInstance("TLS")
+        ctx.init(null, arrayOf<javax.net.ssl.TrustManager>(trustAll), java.security.SecureRandom())
+        strict.newBuilder().sslSocketFactory(ctx.socketFactory, trustAll).hostnameVerifier { _, _ -> true }.build()
+    }
+
+    /** The shared client for provider traffic (honours the self-signed-certificate setting). */
+    val client: OkHttpClient get() = if (allowInsecureTls) insecure else strict
+
     // Every `newBuilder()` would create a new connection pool and dispatcher thread pool, so the
     // few read-timeout variants are cached instead. Catalog refreshes no longer leak threads.
     private val shortRead = ConcurrentHashMap<Long, OkHttpClient>()
 
-    fun clientFor(readSec: Long): OkHttpClient {
-        if (readSec <= 0 || readSec == 60L) return client
-        return shortRead.getOrPut(readSec) {
-            client.newBuilder().readTimeout(readSec, TimeUnit.SECONDS).build()
+    fun clientFor(readSec: Long, strictTls: Boolean = false): OkHttpClient {
+        val useInsecure = allowInsecureTls && !strictTls
+        val base = if (useInsecure) insecure else strict
+        if (readSec <= 0 || readSec == 60L) return base
+        return shortRead.getOrPut(readSec * 2 + (if (useInsecure) 1L else 0L)) {
+            base.newBuilder().readTimeout(readSec, TimeUnit.SECONDS).build()
         }
     }
 
@@ -36,11 +61,16 @@ object Net {
         throw IOException("Invalid URL")
     }
 
-    suspend fun text(url: String, readSec: Long = 60): String = withContext(Dispatchers.IO) {
+    suspend fun text(url: String, readSec: Long = 60, strictTls: Boolean = false): String = withContext(Dispatchers.IO) {
         try {
-            clientFor(readSec).newCall(request(url)).execute().use { r ->
+            clientFor(readSec, strictTls).newCall(request(url)).execute().use { r ->
                 if (!r.isSuccessful) throw IOException(httpMsg(r.code))
-                r.body?.string() ?: ""
+                val body = r.body ?: return@use ""
+                // Small API replies only; huge catalogs go through stream(). Stops an endless/hostile reply.
+                val src = body.source()
+                src.request(MAX_TEXT_BYTES + 1)
+                if (src.buffer.size > MAX_TEXT_BYTES) throw IOException("Response too large")
+                body.string()
             }
         } catch (e: IOException) {
             if (isServerMessage(e)) throw e
@@ -50,6 +80,18 @@ object Net {
 
     /** Streams the response body to [block] without loading it all in memory (for huge catalogs). */
     suspend fun <T> stream(url: String, readSec: Long = 60, block: (java.io.Reader) -> T): T = withContext(Dispatchers.IO) {
+        if (url.startsWith("file:")) {
+            return@withContext try {
+                val f = java.io.File(java.net.URI(url))
+                // Only playlists the app itself imported (filesDir/playlists/*.m3u); never other app data.
+                if (!isImportedPlaylist(f)) throw IOException("Cannot read the playlist file")
+                f.bufferedReader().use { block(it) }
+            } catch (e: java.io.IOException) {
+                throw IOException("Cannot read the playlist file")
+            } catch (e: IllegalArgumentException) {
+                throw IOException("Invalid URL")
+            }
+        }
         try {
             clientFor(readSec).newCall(request(url)).execute().use { r ->
                 if (!r.isSuccessful) throw IOException(httpMsg(r.code))
@@ -60,6 +102,11 @@ object Net {
             if (isServerMessage(e) || e.message == "Invalid response from server") throw e
             throw IOException(friendly(e))
         }
+    }
+
+    fun isImportedPlaylist(f: java.io.File): Boolean {
+        val c = try { f.canonicalFile } catch (_: IOException) { return false }
+        return c.parentFile?.name == "playlists" && c.name.endsWith(".m3u", ignoreCase = true)
     }
 
     fun isServerMessage(e: IOException): Boolean {

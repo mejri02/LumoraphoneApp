@@ -112,6 +112,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     var activeSrc by mutableStateOf("")
     val accountExpiry = mutableStateMapOf<String, String>()
     val accountStatus = mutableStateMapOf<String, String>()
+    val accountConn = mutableStateMapOf<String, String>()
     var message by mutableStateOf("")
     var playing by mutableStateOf<PlayReq?>(null)
     var detail by mutableStateOf<Item?>(null)
@@ -131,8 +132,41 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     var sort by mutableStateOf(Store.getString("sort", "count"))
     var itemSort by mutableStateOf(Store.getString("itemSort", "latest"))
     var resumeOn by mutableStateOf(Store.getBool("resume", true))
-    var pin by mutableStateOf(Store.getString("pin", ""))
+    // Stored hashed (see Pin.kt). Legacy clear-text PINs are upgraded right here.
+    var pin by mutableStateOf(
+        Store.getString("pin", "").let { raw ->
+            if (raw.isNotEmpty() && !Pin.isHashed(raw)) {
+                val h = if (raw.length == 4 && raw.all { c -> c.isDigit() }) Pin.hash(raw) else ""
+                Store.putString("pin", h)
+                h
+            } else raw
+        }
+    )
     var unlocked by mutableStateOf(false)
+    private var pinFails = Store.getString("pinFails", "0").toIntOrNull() ?: 0
+
+    /** Seconds the PIN prompt stays locked after too many wrong tries (0 = not locked). */
+    fun pinLockLeft(): Long {
+        val until = Store.getString("pinLockUntil", "0").toLongOrNull() ?: 0L
+        val now = System.currentTimeMillis()
+        return if (until <= now) 0L else (until - now + 999L) / 1000L
+    }
+
+    /** Checks [entered] with brute-force protection. Returns true and resets the counter when right. */
+    fun tryPin(entered: String): Boolean {
+        if (pin.isEmpty()) return true
+        if (pinLockLeft() > 0L) return false
+        if (Pin.verify(entered, pin)) {
+            pinFails = 0
+            Store.putString("pinFails", "0")
+            return true
+        }
+        pinFails++
+        Store.putString("pinFails", pinFails.toString())
+        val wait = Pin.lockSeconds(pinFails)
+        if (wait > 0L) Store.putString("pinLockUntil", (System.currentTimeMillis() + wait * 1000L).toString())
+        return false
+    }
     var accentIdx by mutableStateOf(Store.getString("accent", "0").toIntOrNull() ?: 0)
     // Full UI theme; index 0 preserves the original Lumora appearance.
     var themeIdx by mutableStateOf(Store.getString("uiTheme", "0").toIntOrNull()?.coerceIn(0, THEME_COUNT - 1) ?: 0)
@@ -141,6 +175,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     var keepOn by mutableStateOf(Store.getBool("keepOn", true))
     var gridSize by mutableStateOf(Store.getString("grid", "1").toIntOrNull()?.coerceIn(0, 2) ?: 1)
     var wifiOnly by mutableStateOf(Store.getBool("wifiOnly", false))
+    // Opt-in: accept self-signed / expired certificates from IPTV providers (never for the Stalker relay).
+    var insecureTls by mutableStateOf(Store.getBool("insecureTls", false).also { Net.allowInsecureTls = it })
     var speed by mutableStateOf(Store.getString("speed", "1").toFloatOrNull()?.coerceIn(0.5f, 2f) ?: 1f)
     var smartDecoderOn by mutableStateOf(Store.getBool("smartDecoderOn", true))
         private set
@@ -220,6 +256,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     // ---------- player state: lives here so playback keeps going when minimized or in picture-in-picture ----------
     var exo: ExoPlayer? = null
+    private var mediaSession: androidx.media3.session.MediaSession? = null
     var isPlaying by mutableStateOf(false)
     var buffering by mutableStateOf(true)
     var playerError by mutableStateOf("")
@@ -430,6 +467,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         CatalogCache.clearSource(id)
         if (gone != null) CatalogCache.clearSource(cacheKey(gone))
         Store.removeSourceData(id)
+        // The imported M3U file of this source is no longer needed.
+        runCatching { java.io.File(getApplication<Application>().filesDir, "playlists/$id.m3u").delete() }
         sources.removeAll { it.id == id }
         Store.saveSources(sources)
         if (activeSrc == id) selectSource(sources.firstOrNull()?.id ?: "")
@@ -451,6 +490,14 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 val exp = info.optString("exp_date").toLongOrNull() ?: 0L
                 val status = info.optString("status").ifBlank { "Unknown" }
                 accountStatus[key] = status
+                val maxC = info.optString("max_connections").trim().takeUnless { it == "null" }.orEmpty()
+                val actC = info.optString("active_cons").trim().takeUnless { it == "null" }.orEmpty()
+                val created = info.optString("created_at").toLongOrNull() ?: 0L
+                val parts = ArrayList<String>()
+                if (maxC.isNotBlank()) parts.add("Connections: " + (if (actC.isNotBlank()) "$actC / $maxC" else maxC))
+                if (info.optString("is_trial") == "1") parts.add("Trial account")
+                if (created > 0L) parts.add("Created: " + java.text.DateFormat.getDateInstance().format(java.util.Date(created * 1000L)))
+                accountConn[key] = parts.joinToString(" · ")
                 accountExpiry[key] = if (exp > 0L) {
                     val date = java.text.DateFormat.getDateTimeInstance(
                         java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT
@@ -734,6 +781,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun playCatchup(item: Item, p: Programme) {
+        val s = srcOf(item.srcId) ?: src() ?: return
+        val req = PlayReq(Xtream.timeshiftUrl(s, item, p), item.name + " · " + p.title, "catchup", null, s)
+        if (castOn && TvLink.paired()) cast(req.copy(kind = "vod"), 0L, false) else startPlayback(req)
+    }
+
     fun canStep(delta: Int): Boolean {
         val cur = playing?.item ?: return false
         val i = playList.indexOfFirst { x -> x.id == cur.id }
@@ -764,7 +817,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
         message = "Connecting to TV…"
         viewModelScope.launch {
-            val ok = TvLink.sendWhenReachable("cast", castData(req, 0))
+            val ok = TvLink.sendWhenReachable("cast", castData(req, 0), 8000)
             if (ok) {
                 message = "Sent to TV"
             } else {
@@ -914,10 +967,18 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         })
         // Live streams have no buffered timeline; non-1x playback often causes repeated stalls.
         p.setPlaybackSpeed(if (req.kind == "live") 1f else speed)
-        p.setMediaItem(MediaItem.fromUri(target.url))
+        p.setMediaItem(
+            MediaItem.Builder().setUri(target.url)
+                .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(req.title).build())
+                .build()
+        )
         p.playWhenReady = true
         exo = p
         p.prepare()
+        // A media session gives lock-screen / Bluetooth / headset controls and a proper media notification.
+        runCatching { mediaSession?.release() }
+        mediaSession = runCatching { androidx.media3.session.MediaSession.Builder(ctx, p).build() }.getOrNull()
+        PlaybackService.session = mediaSession
         PlaybackService.start(ctx, req.title)
 
         viewModelScope.launch {
@@ -1072,6 +1133,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun releasePlayer() {
         saveCurrentProgress()
+        PlaybackService.session = null
+        runCatching { mediaSession?.release() }
+        mediaSession = null
         exo?.release()
         exo = null
         PlaybackService.stop(getApplication())
@@ -1182,7 +1246,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
         message = "Connecting to TV…"
         viewModelScope.launch {
-            val ok = TvLink.sendWhenReachable("cast", castData(p, startSec))
+            val ok = TvLink.sendWhenReachable("cast", castData(p, startSec), 8000)
             message = if (ok) "Sent to TV" else "Could not reach the TV (same Wi-Fi?)"
             if (ok && closePlayer) { releasePlayer(); playing = null; full = false; minimized = false }
         }
@@ -1413,7 +1477,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 if (dlPaused.contains(key)) return
                 attempt++
                 val size = if (file.exists()) file.length() else 0L
-                if (attempt >= 8) {
+                // A refused/missing file or a full disk will not fix itself: stop at once instead of 8 retries.
+                if (attempt >= 8 || !isRetryableDownloadError(e)) {
                     setDl(key, DlInfo("Failed (${e.message ?: "error"}) · tap to retry", 0, size, d.total, false, true))
                     return
                 }
@@ -1421,6 +1486,13 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 delay(2000L * attempt)
             }
         }
+    }
+
+    private fun isRetryableDownloadError(e: Exception): Boolean {
+        val m = e.message.orEmpty()
+        if (m.startsWith("Access denied") || m == "HTTP 404" || m == "HTTP 410" || m == "HTTP 400") return false
+        if (m.contains("No space left", ignoreCase = true)) return false
+        return true
     }
 
     private suspend fun downloadOnce(d: Download, url: String, file: File, key: String) {
@@ -1444,7 +1516,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                     finishDownload(d, have)
                     return
                 }
-                throw IOException("Invalid resume range")
+                // The partial file does not match the server's file: start over from zero on the next try.
+                runCatching { file.delete() }
+                throw IOException("Restarting download")
             }
             if (!r.isSuccessful) throw IOException(if (r.code == 401 || r.code == 403) "Access denied" else "HTTP ${r.code}")
             val body = r.body ?: throw IOException("Empty response")
@@ -1552,10 +1626,13 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         Store.putString("sort", v)
     }
 
+    /** [v] is either a new clear 4-digit PIN (or empty to remove it) or an already stored hash (restore). */
     fun changePin(v: String) {
-        pin = v
+        pin = if (v.isEmpty() || Pin.isHashed(v)) v else Pin.hash(v)
         unlocked = false
-        Store.putString("pin", v)
+        pinFails = 0
+        Store.putString("pin", pin)
+        Store.putString("pinFails", "0")
     }
 
     fun setResume(v: Boolean) {
@@ -1587,6 +1664,13 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun changeGridSize(i: Int) {
         gridSize = i.coerceIn(0, 2)
         Store.putString("grid", gridSize.toString())
+    }
+
+    fun changeInsecureTls(v: Boolean) {
+        insecureTls = v
+        Net.allowInsecureTls = v
+        Store.putBool("insecureTls", v)
+        message = if (v) "Self-signed certificates are now accepted" else "Certificates are checked again"
     }
 
     fun changeWifiOnly(v: Boolean) {
@@ -1689,8 +1773,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             val srt = st.optString("itemSort")
             changeItemSort(if (srt in setOf("latest", "oldest", "rating", "name")) srt else "latest")
             setResume(st.optBoolean("resume", resumeOn))
-            val p = st.optString("pin").filter { it.isDigit() }.take(4)
-            if (p.isEmpty() || p.length == 4) changePin(p)
+            val p = st.optString("pin")
+            if (Pin.isValidStored(p)) changePin(if (Pin.isHashed(p)) p else p.filter { it.isDigit() })
             changeAccent(st.optInt("accent", accentIdx))
             changeTheme(st.optInt("uiTheme", themeIdx))
             changeCastOn(st.optBoolean("castOn", castOn))
@@ -1762,10 +1846,19 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         return restored.size
     }
 
+    /** Password for the next export (empty = plain JSON). Cleared as soon as the file is written. */
+    var backupPassword = ""
+
+    /** An encrypted backup waiting for its password (shown as a dialog). */
+    var pendingEncryptedBackup by mutableStateOf<String?>(null)
+
     fun backupTo(uri: Uri) {
+        val pw = backupPassword
+        backupPassword = ""
         viewModelScope.launch {
             try {
-                val txt = exportBackup()
+                val plain = exportBackup()
+                val txt = if (pw.isEmpty()) plain else withContext(Dispatchers.Default) { BackupCrypto.encrypt(plain, pw) }
                 withContext(Dispatchers.IO) {
                     val out = getApplication<Application>().contentResolver.openOutputStream(uri)
                         ?: throw IOException("Cannot open the selected file")
@@ -1789,7 +1882,21 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                         ?.bufferedReader()?.use { it.readText() }
                         ?: throw IOException("Cannot open the selected file")
                 }
-                restoreBackup(txt)
+                if (BackupCrypto.isEncrypted(txt)) pendingEncryptedBackup = txt else restoreBackup(txt)
+            } catch (e: Exception) {
+                message = "Restore failed: ${e.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    /** Decrypts the pending backup with [password] and restores it; a wrong password keeps the dialog open. */
+    fun restoreEncrypted(password: String) {
+        val enc = pendingEncryptedBackup ?: return
+        viewModelScope.launch {
+            try {
+                val plain = withContext(Dispatchers.Default) { BackupCrypto.decrypt(enc, password) }
+                pendingEncryptedBackup = null
+                restoreBackup(plain)
             } catch (e: Exception) {
                 message = "Restore failed: ${e.message ?: "unknown error"}"
             }
@@ -1805,6 +1912,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 delay(1000L)
                 n++
                 if (n % 5 == 0 && isPlaying) saveCurrentProgress()
+                DownloadService.sync(getApplication(), dlJobs.values.count { it.isActive })
             }
         }
     }
@@ -1817,12 +1925,16 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
         dlCalls.values.forEach { runCatching { it.cancel() } }
         dlJobs.values.forEach { it.cancel() }
+        PlaybackService.session = null
+        runCatching { mediaSession?.release() }
+        mediaSession = null
         try {
             exo?.release()
         } catch (_: Exception) {
         }
         exo = null
         PlaybackService.stop(getApplication())
+        DownloadService.sync(getApplication(), 0)
         super.onCleared()
     }
 }

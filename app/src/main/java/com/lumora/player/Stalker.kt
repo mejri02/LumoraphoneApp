@@ -42,7 +42,7 @@ object Stalker {
         // in lower case or with dashes logs in fine and then fails every later request.
         val cookie = "mac=${normalizeMac(s.mac)}; stb_lang=en; timezone=Europe/Paris"
         val proxied = proxy(s) + "?u=" + enc(target) + "&c=" + enc(cookie) + "&a=" + enc(token)
-        val raw = Net.text(proxied, 60)
+        val raw = Net.text(proxied, 60, strictTls = true)
         val root = try { JSONObject(raw) } catch (_: Exception) { throw IOException("Stalker portal returned an invalid response") }
         // Portals disagree on the shape of "js": an object ({"total_items":..,"data":[..]}) for
         // lists and handshakes, but a bare array for get_genres / get_categories. Wrap arrays so

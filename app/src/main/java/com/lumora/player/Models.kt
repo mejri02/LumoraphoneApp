@@ -82,6 +82,12 @@ data class Download(val item: Item, val id: Long, val path: String, val total: L
 object Store {
     private lateinit var sp: SharedPreferences
 
+    /**
+     * Encrypted secrets that could not be decrypted (Keystore hiccup, restored device). They are kept
+     * as they were so saving the sources never overwrites a good password with an empty one.
+     */
+    private val undecryptable = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     fun init(c: Context) {
         if (::sp.isInitialized) return
         sp = c.getSharedPreferences("lumora", Context.MODE_PRIVATE)
@@ -94,8 +100,13 @@ object Store {
             // One damaged entry must not make every other account disappear.
             for (i in 0 until a.length()) try {
                 val o = a.getJSONObject(i)
-                o.put("pass", Vault.decrypt(o.optString("pass")))
-                o.put("mac", Vault.decrypt(o.optString("mac")))
+                val id = o.optString("id")
+                for (f in listOf("pass", "mac")) {
+                    val raw = o.optString(f)
+                    val plain = Vault.decryptOrNull(raw)
+                    if (plain == null) undecryptable["$id|$f"] = raw else undecryptable.remove("$id|$f")
+                    o.put(f, plain ?: "")
+                }
                 out.add(Source.from(o))
             } catch (_: Exception) {
             }
@@ -106,8 +117,14 @@ object Store {
 
     fun saveSources(l: List<Source>) {
         val a = JSONArray()
-        l.forEach { a.put(it.toJson().put("pass", Vault.encrypt(it.pass)).put("mac", Vault.encrypt(it.mac))) }
-        sp.edit().putString("sources", a.toString()).apply()
+        l.forEach {
+            // An empty value that came from a failed decryption keeps its stored (still encrypted) form.
+            val pass = if (it.pass.isEmpty()) undecryptable["${it.id}|pass"] ?: "" else Vault.encrypt(it.pass)
+            val mac = if (it.mac.isEmpty()) undecryptable["${it.id}|mac"] ?: "" else Vault.encrypt(it.mac)
+            a.put(it.toJson().put("pass", pass).put("mac", mac))
+        }
+        // putStringNow: a crash right after adding an account must not lose it.
+        sp.edit().putString("sources", a.toString()).commit()
     }
 
     fun favs(): MutableList<Item> {

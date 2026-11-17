@@ -44,7 +44,7 @@ object TvLink {
     private val seen = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val status = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
     private val queues = HashMap<String, MutableList<Q>>()
-    private var seq = 0
+    private val seq = java.util.concurrent.atomic.AtomicInteger()
     private var qseq = 0L
     private val epoch = System.currentTimeMillis().toString(36)
     private val lock = ReentrantLock()
@@ -53,6 +53,11 @@ object TvLink {
     private val main = Handler(Looper.getMainLooper())
     private val loaded = AtomicBoolean(false)
     private val serving = AtomicBoolean(false)
+    @Volatile private var wantServer = false
+    @Volatile private var listener: ServerSocket? = null
+    private val conns = java.util.concurrent.atomic.AtomicInteger()
+    private const val MAX_CONNS = 24
+    private const val REQUEST_MS = 10_000L
     private val ticking = AtomicBoolean(false)
 
     /** Safe to call many times (activity recreation, process restore, resume). */
@@ -129,7 +134,7 @@ object TvLink {
 
     private fun mk(op: String, data: JSONObject? = null): JSONObject {
         val m = JSONObject().put("lumora", 1).put("op", op)
-            .put("id", java.lang.Long.toString(System.currentTimeMillis(), 36) + (++seq))
+            .put("id", java.lang.Long.toString(System.currentTimeMillis(), 36) + seq.incrementAndGet())
             .put("ts", System.currentTimeMillis())
         data?.keys()?.forEach { k -> m.put(k, data.get(k)) }
         return m
@@ -224,46 +229,72 @@ object TvLink {
             status.remove(id)
         }
         save()
+        // Nobody is paired any more: stop listening on the network.
+        if (tvs.isEmpty()) stopServer()
         emit()
     }
 
     /* ---------- local HTTP server ---------- */
 
+    private fun stopServer() {
+        wantServer = false
+        try { listener?.close() } catch (_: Exception) { }
+    }
+
     private fun startServer() {
+        wantServer = true
         if (!serving.compareAndSet(false, true)) return
         thread(isDaemon = true, name = "lumora-lan") {
-            while (true) {
-                // The socket is closed on every failure; before, each failed bind (port busy) leaked one.
-                val ss = ServerSocket()
-                try {
-                    ss.reuseAddress = true
-                    ss.bind(InetSocketAddress(PORT))
-                    while (true) {
-                        val s = ss.accept()
-                        thread(isDaemon = true, name = "lumora-lan-conn") {
-                            try {
-                                handle(s)
-                            } catch (_: Exception) {
-                            } finally {
+            try {
+                while (wantServer) {
+                    // The socket is closed on every failure; before, each failed bind (port busy) leaked one.
+                    val ss = ServerSocket()
+                    try {
+                        ss.reuseAddress = true
+                        ss.bind(InetSocketAddress(PORT))
+                        listener = ss
+                        while (wantServer) {
+                            val s = ss.accept()
+                            // A client that opens many sockets must not be able to exhaust threads.
+                            if (conns.get() >= MAX_CONNS) {
                                 try { s.close() } catch (_: Exception) { }
+                                continue
+                            }
+                            conns.incrementAndGet()
+                            thread(isDaemon = true, name = "lumora-lan-conn") {
+                                try {
+                                    handle(s)
+                                } catch (_: Exception) {
+                                } finally {
+                                    conns.decrementAndGet()
+                                    try { s.close() } catch (_: Exception) { }
+                                }
                             }
                         }
+                    } catch (_: Exception) {
+                    } finally {
+                        listener = null
+                        try { ss.close() } catch (_: Exception) { }
                     }
-                } catch (_: Exception) {
-                } finally {
-                    try { ss.close() } catch (_: Exception) { }
+                    if (!wantServer) break
+                    try {
+                        Thread.sleep(2000)
+                    } catch (_: InterruptedException) {
+                    }
                 }
-                try {
-                    Thread.sleep(2000)
-                } catch (_: InterruptedException) {
-                }
+            } finally {
+                serving.set(false)
+                // start was requested again while this loop was shutting down
+                if (wantServer) startServer()
             }
         }
     }
 
-    private fun readLine(inp: InputStream): String? {
+    private fun readLine(inp: InputStream, deadline: Long): String? {
         val sb = StringBuilder()
         while (true) {
+            // soTimeout is per read; this total deadline stops a client that trickles one byte at a time.
+            if (System.currentTimeMillis() > deadline) return null
             val c = inp.read()
             if (c < 0) return if (sb.isEmpty()) null else sb.toString()
             if (c == '\n'.code) break
@@ -277,15 +308,18 @@ object TvLink {
         sock.soTimeout = 20000
         sock.tcpNoDelay = true
         val inp = java.io.BufferedInputStream(sock.getInputStream())
-        val first = readLine(inp) ?: return
+        val deadline = System.currentTimeMillis() + REQUEST_MS
+        val first = readLine(inp, deadline) ?: return
         val parts = first.split(" ")
         if (parts.size < 2) return
         val method = parts[0].uppercase()
         val target = parts[1]
         var len = 0
+        var headerCount = 0
         while (true) {
-            val h = readLine(inp) ?: break
+            val h = readLine(inp, deadline) ?: break
             if (h.isEmpty()) break
+            if (++headerCount > 64) return
             if (h.startsWith("content-length:", ignoreCase = true)) len = h.substring(15).trim().toIntOrNull() ?: 0
         }
         len = len.coerceIn(0, 65536)
@@ -294,6 +328,7 @@ object TvLink {
             val buf = ByteArray(len)
             var n = 0
             while (n < len) {
+                if (System.currentTimeMillis() > deadline) return
                 val r = inp.read(buf, n, len - n)
                 if (r < 0) break
                 n += r

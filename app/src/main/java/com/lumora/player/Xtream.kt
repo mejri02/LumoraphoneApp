@@ -270,6 +270,14 @@ object Xtream {
         return if (current == alternate) "" else alternate
     }
 
+    fun timeshiftUrl(s: Source, it: Item, p: Programme): String {
+        val minutes = ((p.stop - p.start) / 60).coerceAtLeast(1)
+        val ext = if (s.format.equals("m3u8", true)) "m3u8" else "ts"
+        val day = p.startText.take(10)
+        val clock = p.startText.drop(11).take(5).replace(':', '-')
+        return "${base(s)}/timeshift/${pathEnc(s.user)}/${pathEnc(s.pass)}/$minutes/$day:$clock/${pathEnc(it.id)}.$ext"
+    }
+
     fun resolve(s: Source, it: Item): String {
         if (it.url.isNotEmpty()) return it.url
         val b = base(s)

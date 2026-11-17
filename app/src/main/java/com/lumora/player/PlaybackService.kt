@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
  * Keeps the process alive while a video is playing, so audio and live streams do not get cut a few
  * minutes after the screen locks or the app is minimized. It owns no player: AppVM still does.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -50,7 +51,7 @@ class PlaybackService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        return NotificationCompat.Builder(this, CHANNEL)
+        val builder = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(title)
             .setContentText("Playing in Lumora")
@@ -58,7 +59,14 @@ class PlaybackService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
-            .build()
+        // Media-style notification with play/pause controls when a session exists.
+        session?.let {
+            try {
+                builder.setStyle(androidx.media3.session.MediaStyleNotificationHelper.MediaStyle(it))
+            } catch (_: Exception) {
+            }
+        }
+        return builder.build()
     }
 
     companion object {
@@ -67,6 +75,10 @@ class PlaybackService : Service() {
         private const val EXTRA_TITLE = "title"
         private const val ACTION_STOP = "com.lumora.player.STOP_PLAYBACK"
         private var running = false
+
+        /** Set by AppVM while a video plays so the notification can show media controls. */
+        @Volatile
+        var session: androidx.media3.session.MediaSession? = null
 
         fun start(ctx: Context, title: String) {
             try {

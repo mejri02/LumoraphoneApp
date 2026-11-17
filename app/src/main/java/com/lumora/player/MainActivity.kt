@@ -386,6 +386,7 @@ fun ItemActions(vm: AppVM, item: Item) {
 @Composable
 fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
     var pinDialog by remember { mutableStateOf(false) }
+    var exportAsk by remember { mutableStateOf(false) }
     var sourcesOpen by rememberSaveable { mutableStateOf(false) }
     var themesOpen by rememberSaveable { mutableStateOf(false) }
     var listsOpen by rememberSaveable { mutableStateOf(false) }
@@ -440,9 +441,12 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                             vm.accountStatus[expiryKey]?.let { status ->
                                 Text("Status: $status", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            vm.accountConn[expiryKey]?.takeIf { it.isNotBlank() }?.let { line ->
+                                Text(line, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
-                    if (TvLink.paired()) IconButton(onClick = { vm.sendSourceToTv(s) }) { Icon(Icons.Default.Cast, "Send to TV") }
+                    if (TvLink.paired() && !s.url.startsWith("file:")) IconButton(onClick = { vm.sendSourceToTv(s) }) { Icon(Icons.Default.Cast, "Send to TV") }
                     IconButton(onClick = { onEdit(s) }) { Icon(Icons.Default.Edit, "Edit") }
                 }
             }
@@ -589,6 +593,9 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                     }
                 }
             }
+            item { SettingHeader("Security") }
+            item { SwitchRow("Accept self-signed certificates", vm.insecureTls) { v -> vm.changeInsecureTls(v) } }
+            item { Text("Only turn this on if your provider uses a self-signed or expired HTTPS certificate. It lowers protection against someone on your network reading or changing that traffic. The Stalker relay is never affected.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp) }
             item { SettingHeader("Downloads (offline)") }
             item { SwitchRow("Download only on Wi-Fi", vm.wifiOnly) { v -> vm.changeWifiOnly(v) } }
             item { Text("Saves mobile data. A download waits (or pauses if the network drops) until Wi-Fi is back, then continues when you tap it.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp) }
@@ -618,7 +625,7 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
             }
             item { ActionRow("Clear search history", "Forgets your recent searches") { vm.clearRecentSearches() } }
             item { SettingHeader("Backup") }
-            item { ActionRow("Export backup", "Save sources, favorites, progress and settings as a JSON file") { exportPicker.launch("lumora-backup.json") } }
+            item { ActionRow("Export backup", "Save sources, favorites, progress and settings (password optional)") { exportAsk = true } }
             item {
                 ActionRow("Restore backup", "Replace this phone's Lumora data with a backup file") {
                     pending = ConfirmReq("Restore backup?", "Your current sources, favorites, progress and settings will be replaced by the backup file.", "Choose file") {
@@ -662,7 +669,51 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
         }
     }
     if (pinDialog) PinDialog(vm) { pinDialog = false }
+    if (exportAsk) BackupPasswordDialog(
+        title = "Export backup",
+        hint = "Set a password to encrypt the file (recommended: it contains your account passwords). Leave empty for a plain file.",
+        label = "Save",
+        onOk = { pw ->
+            vm.backupPassword = pw
+            exportAsk = false
+            exportPicker.launch(if (pw.isEmpty()) "lumora-backup.json" else "lumora-backup-encrypted.txt")
+        },
+        onCancel = { exportAsk = false }
+    )
+    vm.pendingEncryptedBackup?.let {
+        BackupPasswordDialog(
+            title = "Encrypted backup",
+            hint = "Enter the password you chose when you exported this backup.",
+            label = "Restore",
+            onOk = { pw -> vm.restoreEncrypted(pw) },
+            onCancel = { vm.pendingEncryptedBackup = null }
+        )
+    }
     pending?.let { req -> ConfirmDialog(req.title, req.text, req.label, req.action) { pending = null } }
+}
+
+@Composable
+fun BackupPasswordDialog(title: String, hint: String, label: String, onOk: (String) -> Unit, onCancel: () -> Unit) {
+    var pw by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(hint, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(
+                    value = pw,
+                    onValueChange = { pw = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = PasswordVisualTransformation()
+                )
+            }
+        },
+        confirmButton = { Button(onClick = { onOk(pw) }) { Text(label) } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } }
+    )
 }
 
 /** A destructive action waiting for the user's confirmation. */
@@ -779,7 +830,10 @@ fun PinDialog(vm: AppVM, close: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     visualTransformation = PasswordVisualTransformation()
                 )
-                if (wrongCur) Text("Wrong PIN", color = Color(0xFFFF6B6B), fontSize = 13.sp)
+                if (wrongCur) Text(
+                    vm.pinLockLeft().let { l -> if (l > 0) "Too many tries. Wait $l s" else "Wrong PIN" },
+                    color = Color(0xFFFF6B6B), fontSize = 13.sp
+                )
                 OutlinedTextField(
                     value = p,
                     onValueChange = { v -> if (v.length <= 4 && v.all { c -> c.isDigit() }) p = v },
@@ -792,7 +846,7 @@ fun PinDialog(vm: AppVM, close: () -> Unit) {
         },
         confirmButton = {
             Button(onClick = {
-                if (vm.pin.isNotEmpty() && cur != vm.pin) {
+                if (vm.pin.isNotEmpty() && !vm.tryPin(cur)) {
                     wrongCur = true
                 } else if (p.isEmpty() || p.length == 4) {
                     vm.changePin(p)
@@ -823,12 +877,15 @@ fun PinUnlock(vm: AppVM, onOk: () -> Unit, close: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     visualTransformation = PasswordVisualTransformation()
                 )
-                if (wrong) Text("Wrong PIN", color = Color(0xFFFF6B6B), fontSize = 13.sp)
+                if (wrong) Text(
+                    vm.pinLockLeft().let { l -> if (l > 0) "Too many tries. Wait $l s" else "Wrong PIN" },
+                    color = Color(0xFFFF6B6B), fontSize = 13.sp
+                )
             }
         },
         confirmButton = {
             Button(onClick = {
-                if (p == vm.pin) {
+                if (vm.tryPin(p)) {
                     vm.unlocked = true
                     onOk()
                 } else {
@@ -855,6 +912,30 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
     var result by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
     val exists = vm.sources.any { it.id == start.id }
+    val formCtx = LocalContext.current
+    val formScope = rememberCoroutineScope()
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) formScope.launch {
+            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val dir = java.io.File(formCtx.filesDir, "playlists").apply { mkdirs() }
+                    val f = java.io.File(dir, start.id + ".m3u")
+                    val input = formCtx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("cannot open the file")
+                    input.use { inp -> f.outputStream().use { inp.copyTo(it) } }
+                    val label = formCtx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                        val ix = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (ix >= 0 && c.moveToFirst()) c.getString(ix).orEmpty() else ""
+                    }.orEmpty()
+                    Pair(f.toURI().toString(), label)
+                }
+            }
+            r.onSuccess { pair ->
+                url = pair.first
+                if (name.isBlank()) name = pair.second.substringBeforeLast('.')
+                result = ""
+            }.onFailure { err -> result = "Could not read the playlist file: " + (err.message ?: "unknown error") }
+        }
+    }
 
     fun build() = Source(start.id, name.trim().ifBlank { url.trim() }, type, url.trim(), user.trim(), pass.trim(), format, mac.trim(),
         // The relay is internal: never shown, and the built-in default is stored as blank.
@@ -879,7 +960,14 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
                     }
                 }
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
-                OutlinedTextField(url, { url = it }, label = { Text(if (type == "m3u") "Playlist URL" else if (type == "stalker") "Portal URL" else "Server URL") }, singleLine = true)
+                OutlinedTextField(url, { url = it }, label = { Text(if (type == "m3u") "Playlist URL or file" else if (type == "stalker") "Portal URL" else "Server URL") }, singleLine = true)
+                if (type == "m3u") {
+                    OutlinedButton(onClick = { filePicker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.FolderOpen, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Import playlist file")
+                    }
+                }
                 if (type == "stalker") {
                     OutlinedTextField(mac, { mac = it }, label = { Text("MAC address") }, singleLine = true)
                 }

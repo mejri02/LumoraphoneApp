@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="phone-app-source/img/icon.png" alt="Lumore app icon" width="120">
+  <img src="docs/icon.png" alt="Lumore app icon" width="120">
 </p>
 
 # Lumore
@@ -10,6 +10,28 @@ Designed & developed by **Mejri02**.
 Lumore gives you a fast, good-looking interface for your own IPTV service — live TV, movies and
 series from Xtream Codes, a Stalker portal or an M3U/M3U8 playlist. Lumore does not provide, host
 or distribute any channels, movies or subscriptions.
+
+## What is new in 1.11.0
+
+- **Safer PIN** - the adult PIN is stored hashed (PBKDF2), no longer in clear text, and 5 wrong tries in a row lock the prompt (30 s, doubling up to 1 h). Old PINs are upgraded automatically.
+- **Saved passwords can no longer be wiped** - if the Android Keystore fails to decrypt a password once, it is kept as it was instead of being overwritten with an empty one on the next save.
+- **Encrypted backups** - Export backup can ask for a password (PBKDF2 + AES-256-GCM). Restoring an encrypted file asks for it. Plain backups still work.
+- **TV link hardening** - the phone's link server now stops when the last TV is unpaired, limits parallel connections, enforces a total request deadline and header limit. The Samsung TV protocol is unchanged; cast waits up to 8 s for the TV to answer (was 4 s).
+- **Downloads** - a foreground service keeps downloads running when the app is in the background; permanent errors (403, 404, full disk) fail at once instead of retrying 8 times; a mismatched partial file restarts from zero.
+- **Media controls** - a media session gives lock-screen, headset and Bluetooth controls and a proper media notification.
+- **Self-signed certificates** - optional Settings > Security switch for providers with a self-signed HTTPS certificate. The Stalker relay is never affected.
+- **Network safety** - text replies are capped at 32 MB; `file:` playlists can only be read from the app's own imported-playlist folder; deleting a source deletes its imported playlist file.
+- **Release builds** - R8 shrinking and resource shrinking, Gradle wrapper included, and a clear warning when a release is signed with the debug key.
+- **Repo** - added LICENSE, PRIVACY.md and CHANGELOG.md, more unit tests (PIN, backup crypto, URL/MAC helpers), and the old web app moved to `legacy/`.
+
+## What is new in 1.10.0
+
+- **Programme guide** - Xtream live channels show the current programme in the player and a Guide button with the full schedule.
+- **Catch-up** - programmes the provider archives show a history icon in the guide; tap one to watch it from the start.
+- **M3U file import** - add a playlist from a file on the phone, not only from a URL.
+- **Account details** - Settings now also shows connections used / allowed, trial flag and creation date for Xtream accounts.
+- **Remote and keyboard keys** - with controls hidden, D-pad left/right seeks, up/down zaps channels, centre shows the controls; media, channel and fast-forward keys work anywhere in the player.
+- **Samsung TV cast** is unchanged. Casting a catch-up programme sends it to the TV as a normal video.
 
 ## What is new in 1.9.1
 
@@ -113,14 +135,14 @@ or distribute any channels, movies or subscriptions.
 - Playlist editor: hide categories, rename channels and optionally combine favorites from multiple sources.
 
 **Parental controls**
-- Adult categories can be locked behind a 4-digit PIN.
+- Adult categories can be locked behind a 4-digit PIN (stored hashed, with a lockout after repeated wrong tries).
 
 **Cast to Samsung TV**
 - Pair with the Lumore TV app on a Samsung Tizen TV over the same Wi-Fi network.
 - Casting works only with the Samsung Tizen app, not other TV brands or Android TV.
 
 **Data**
-- JSON backup/restore of sources, favorites, progress, history and settings.
+- JSON backup/restore of sources, favorites, progress, history and settings, with optional password encryption.
 - Clear progress, favorites, search history or cached catalogs separately.
 - Everything stays on the device; no analytics, no accounts, no cloud.
 
@@ -130,15 +152,16 @@ or distribute any channels, movies or subscriptions.
 |---|---|
 | Android / Android TV app | Android 7.0 (API 24) and newer |
 | Samsung TV app | Tizen 5.0 and newer |
-| Phone web app (`phone-app-source`) | Single-file HTML app, open `index.html` |
+| Old phone web app (`legacy/phone-web-app`) | Archived, no longer maintained or used by the Android app |
 
 ## Build
 
-Requirements: JDK 17–21, Android SDK, Android Studio (or a Gradle installation).
+Requirements: JDK 17–21, Android SDK, Android Studio.
 
 ```bash
-# From the repository root
-gradle :app:assembleDebug
+# From the repository root (the Gradle wrapper is included)
+./gradlew :app:assembleDebug
+./gradlew testDebugUnitTest
 # or open the folder in Android Studio and press Run
 ```
 
@@ -147,25 +170,29 @@ The Android module uses:
 - Android Gradle Plugin 8.9.1, Gradle 8.11+
 - Kotlin 1.9.24, Compose Compiler 1.5.14
 - `compileSdk` / `targetSdk` 36, `minSdk` 24
-- Jetpack Compose (BOM 2024.06.00), Media3/ExoPlayer 1.3.1, OkHttp 4.12, Coil 2.6
+- Jetpack Compose (BOM 2024.06.00), Media3/ExoPlayer 1.5.1, OkHttp 4.12, Coil 2.6
 
 If your machine only has the API 34 SDK installed, change `compileSdk`/`targetSdk` to `34` in
 `app/build.gradle.kts` (the app does not use any API newer than 34 at runtime).
 
-Release signing is optional and driven by environment variables:
+Release signing is driven by environment variables (without them the release APK is signed with the debug key and a warning is printed):
 
 ```bash
 export KEYSTORE_FILE=/path/to/release.p12
 export KEYSTORE_PASSWORD=...
 export KEY_ALIAS=...
-gradle :app:assembleRelease
+./gradlew :app:assembleRelease
 ```
 
 ## Privacy
 
 Lumore only talks to the IPTV server you configure (and, for Stalker portals, its
 relay). No telemetry, no ads, no third-party analytics. Playlists and credentials stay in the
-app's private storage.
+app's private storage. See [PRIVACY.md](PRIVACY.md) for details, including what the Stalker relay sees.
+
+## License
+
+[MIT](LICENSE) - change this file if you want different terms.
 
 ## Credits
 

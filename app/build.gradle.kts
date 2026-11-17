@@ -13,8 +13,8 @@ android {
         applicationId = "com.lumora.player"
         minSdk = 24
         targetSdk = 36
-        versionCode = 15
-        versionName = "1.9.1"
+        versionCode = 17
+        versionName = "1.11.0"
     }
 
     // Prefer Codemagic's uploaded Code Signing Identity. Keep the legacy
@@ -40,8 +40,18 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            signingConfigs.findByName("lumora")?.let { signingConfig = it }
+            // R8 shrinks the code and resources; keep rules live in proguard-rules.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            val release = signingConfigs.findByName("lumora")
+            if (release != null) {
+                signingConfig = release
+            } else {
+                // No keystore (local build): sign with the debug key so the APK still installs, and say so.
+                logger.warn("WARNING: no release keystore found, signing the release build with the DEBUG key.")
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -57,6 +67,8 @@ android {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    // android.jar's org.json is a stub in unit tests; use the real one.
+    testImplementation("org.json:json:20240303")
     val bom = platform("androidx.compose:compose-bom:2024.06.00")
     implementation(bom)
     implementation("androidx.core:core-ktx:1.13.1")
@@ -71,6 +83,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-rtsp:1.5.1")
     implementation("androidx.media3:media3-exoplayer-smoothstreaming:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("androidx.media3:media3-session:1.5.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
     implementation("org.jetbrains.kotlin:kotlin-stdlib:1.9.24")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

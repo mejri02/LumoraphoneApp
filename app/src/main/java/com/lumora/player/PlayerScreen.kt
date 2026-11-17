@@ -4,6 +4,15 @@ package com.lumora.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -87,6 +96,10 @@ fun PlayerPane(
     var showSleep by remember { mutableStateOf(false) }
     var showAudio by remember { mutableStateOf(false) }
     var audioTick by remember { mutableIntStateOf(0) }
+    var showGuide by remember { mutableStateOf(false) }
+    var programmes by remember(req.url) { mutableStateOf<List<Programme>>(emptyList()) }
+    val guideOk = live && req.src?.type == "xtream" && req.item != null
+    val focus = remember { FocusRequester() }
     var subtitleFile by remember(req.url) { mutableStateOf<File?>(null) }
     var subtitleOffset by remember(req.url) { mutableIntStateOf(0) }
     var subtitleStatus by remember { mutableStateOf("") }
@@ -104,6 +117,16 @@ fun PlayerPane(
                 applySubtitleFile(exo, req.url, file, 0)
             } catch (e: Exception) { subtitleStatus = "Could not read subtitle file: ${e.message ?: "unknown error"}" }
         }
+    }
+
+    LaunchedEffect(req.url) {
+        val ch = req.item
+        val src = req.src
+        if (guideOk && ch != null && src != null) programmes = Epg.load(src, ch)
+    }
+
+    LaunchedEffect(show) {
+        if (!show) runCatching { focus.requestFocus() }
     }
 
     LaunchedEffect(exo) {
@@ -136,7 +159,27 @@ fun PlayerPane(
         tick++
     }
 
-    Box(modifier.background(Color.Black)) {
+    val nowSec = System.currentTimeMillis() / 1000L
+    val currentProgramme = programmes.firstOrNull { nowSec >= it.start && nowSec < it.stop }
+
+    Box(
+        modifier.background(Color.Black).focusRequester(focus).focusable().onPreviewKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when (e.key) {
+                Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> { vm.togglePlay(); tick++; true }
+                Key.MediaFastForward -> { if (!live) seekBy(30_000L); true }
+                Key.MediaRewind -> { if (!live) seekBy(-30_000L); true }
+                Key.MediaNext, Key.ChannelUp -> { if (vm.canStep(1)) vm.step(1); true }
+                Key.MediaPrevious, Key.ChannelDown -> { if (vm.canStep(-1)) vm.step(-1); true }
+                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> if (!show) { show = true; tick++; true } else false
+                Key.DirectionLeft -> if (!show) { if (live) show = true else seekBy(-10_000L); tick++; true } else false
+                Key.DirectionRight -> if (!show) { if (live) show = true else seekBy(10_000L); tick++; true } else false
+                Key.DirectionUp -> if (!show) { if (live && vm.canStep(-1)) vm.step(-1) else show = true; tick++; true } else false
+                Key.DirectionDown -> if (!show) { if (live && vm.canStep(1)) vm.step(1) else show = true; tick++; true } else false
+                else -> false
+            }
+        }
+    ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { c ->
@@ -265,6 +308,12 @@ fun PlayerPane(
                             "● LIVE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFE5173F)).padding(horizontal = 8.dp, vertical = 3.dp)
                         )
+                        currentProgramme?.let { cp ->
+                            Text(
+                                cp.title, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 8.dp).weight(1f, fill = false)
+                            )
+                        }
                     } else {
                         val shownPos = drag?.let { (it * dur).toLong() } ?: pos
                         Text(fmtTime(shownPos) + " / " + fmtTime(dur), color = Color.White, fontSize = 12.sp)
@@ -277,6 +326,7 @@ fun PlayerPane(
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                     ) { Text(vm.speedLabel(), color = Color.White, fontSize = 13.sp) }
+                    if (guideOk) CtrlBtn(Icons.Default.Schedule, "Guide", 40) { showGuide = true; show = true }
                     CtrlBtn(Icons.Default.Audiotrack, "Audio track", 40) { showAudio = true; show = true }
                     if (!live) CtrlBtn(Icons.Default.Subtitles, "Subtitles", 40) { showSubtitles = true; show = true }
                     IconButton(onClick = { showSleep = true; show = true }, modifier = Modifier.size(40.dp)) {
@@ -294,6 +344,47 @@ fun PlayerPane(
                     CtrlBtn(if (full) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, "Fullscreen", 40) { onToggleFull() }
                 }
             }
+        }
+
+        if (showGuide) {
+            val fmt = remember { java.text.SimpleDateFormat("EEE HH:mm", Locale.getDefault()) }
+            val ch = req.item
+            AlertDialog(
+                onDismissRequest = { showGuide = false },
+                title = { Text("Programme guide") },
+                text = {
+                    if (programmes.isEmpty()) {
+                        Text("This provider sent no programme information for this channel.")
+                    } else {
+                        androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                            items(programmes) { p ->
+                                val isNow = nowSec >= p.start && nowSec < p.stop
+                                val canWatch = p.archive && p.stop < nowSec
+                                Column(
+                                    Modifier.fillMaxWidth()
+                                        .then(if (canWatch && ch != null) Modifier.clickable { showGuide = false; vm.playCatchup(ch, p) } else Modifier)
+                                        .padding(vertical = 6.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(fmt.format(java.util.Date(p.start * 1000L)), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            p.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                            fontWeight = if (isNow) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                        if (canWatch) Icon(Icons.Default.History, "Catch-up", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                    if (p.desc.isNotBlank()) Text(
+                                        p.desc, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showGuide = false }) { Text("Close") } }
+            )
         }
 
         if (showAudio) {
