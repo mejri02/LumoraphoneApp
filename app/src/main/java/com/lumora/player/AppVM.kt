@@ -146,7 +146,6 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         private set
     var playlistEditorOn by mutableStateOf(Store.getBool("playlistEditorOn", true))
         private set
-        private set
     var mergeFavoritesOn by mutableStateOf(Store.getBool("mergeFavoritesOn", false))
         private set
     var showPlaylistEditor by mutableStateOf(false)
