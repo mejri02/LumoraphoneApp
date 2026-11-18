@@ -455,6 +455,7 @@ fun PosterGrid(
     modifier: Modifier = Modifier,
     preserveOrder: Boolean = false
 ) {
+    val navigator = LocalAppNavigator.current
     val minTile = when (vm.gridSize) {
         0 -> 86.dp
         2 -> 132.dp
@@ -488,7 +489,7 @@ fun PosterGrid(
                 progress = if (prog != null && prog.dur > 0) (prog.pos.toFloat() / prog.dur.toFloat()).coerceIn(0f, 1f) else -1f,
                 fav = vm.isFav(item),
                 dl = vm.dlInfo[item.key],
-                onClick = { vm.open(item, auto = true) },
+                onClick = { navigator.openItem(item, true) },
                 onLong = { vm.actionItem = item }
             )
         }

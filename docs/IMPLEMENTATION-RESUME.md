@@ -3,41 +3,44 @@
 ## Current state
 
 - Repository: `/root/me/repo`, branch: `improvements`.
-- Current work is fixing Kotlin compilation errors reported by CI for commit `6b5fc8d` (`Implement Lumore modernization improvements`), already pushed to `origin/improvements`.
-- Compile-fix edits are in the working tree and have not yet been committed or pushed.
-- Android SDK is available only at `/root/android-sdk`; use that exact path for both `ANDROID_HOME` and `ANDROID_SDK_ROOT`. API 36 and Build Tools 36.0.0 are present there.
-- Phase 2 language/localization work is intentionally skipped per the user's instruction. Do not add Arabic/French translations, locale selection, or RTL changes unless asked.
-- Phase 7 has not started. Do not begin Phase 7 until CI is green and the user says `continue`.
+- Current work: Phase 7a, Navigation Compose with typed serializable routes and screen separation.
+- Latest pushed commit: `2335f22` (`Fix Kotlin compile errors from modernization`).
+- Latest CI run: [44348305826](https://github.com/mejri02/LumoraphoneApp/actions/runs/44348305826), green; `assembleDebug` and `testDebugUnitTest` passed.
+- Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
+- Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
-## Implemented and pushed (not yet CI-verified)
+## Completed work
 
-- **Phase 1:** Kotlin/Compose/KSP and requested dependency updates; Coil 3 shared ImageLoader; Timber; hand-curated baseline profile; crash-log sharing through FileProvider; manifest/network security changes; CI workflow and release signing changes.
-- **Phase 3:** Shared typography, theme contrast test, wallpaper dimming, grouped Settings/insets, and edge-to-edge work.
-- **Phase 4:** Catalog search/pull-to-refresh/recent category, loading/error/empty states, Home stat navigation, animations, and accessibility semantics.
-- **Phase 5:** Player gestures, live channel overlay, and back behavior.
-- **Phase 6:** Adaptive layouts/navigation, TV focus treatment/restoration, and D-pad QA checklist.
-- **Phase 8:** Version 1.12.0, README/CHANGELOG/PRIVACY/manual QA updates, and moving `legacy/` and `tv-app-source/` into `archive/`.
+- Phases 1, 3, 4, 5, 6, and 8 are implemented in prior commits.
+- Phase 1 compile fixes are included in `2335f22` and verified by the latest green CI run.
+- `legacy/` and `tv-app-source/` are archived under `archive/`.
 
-## Partial / outstanding
+## Current sub-step: Phase 7a
 
-- **Phase 1 / CI integration:** Latest CI run [44311221484](https://github.com/mejri02/LumoraphoneApp/actions/runs/44311221484) failed at `:app:compileDebugKotlin`; errors included unsupported adaptive API names, the pull-to-refresh package, Coil 3 imports/cache path/component registration, semantics shadowing, and composable resource calls in non-composable lazy-list/event lambdas. Candidate fixes are now applied locally; CI has not verified them.
-- **Phase 2:** Skipped by explicit user request; no translation or language-selection work is planned.
-- **Phases 3–6 and 8:** Implemented in the pushed commit but not CI-verified; device/TV checks remain manual.
-- **Phase 7:** Not started.
-- No pull request has been opened.
+### Last CI status
 
-## Verification / CI
+- Most recent run before these Phase 7a edits: [44348305826](https://github.com/mejri02/LumoraphoneApp/actions/runs/44348305826), green.
+- Phase 7a edits are not yet pushed, so they have no CI result yet.
 
-- Local Android SDK: `/root/android-sdk` has API 36 and Build Tools 36.0.0. The SDK's `aapt2` is x86-64 but this execution environment is AArch64; the local build cannot start the AAPT2 daemon. Do not hardcode the workstation SDK path in Gradle properties; CI should use its runner SDK normally.
-- Latest GitHub Actions run: [44311221484](https://github.com/mejri02/LumoraphoneApp/actions/runs/44311221484), **failed** at `:app:compileDebugKotlin`; `testDebugUnitTest` did not run.
-- Workflow config uses branch-specific concurrency cancellation and Gradle caching, runs assemble/unit tests on pushes to `improvements`, and puts lint/detekt/ktlint in an independent non-blocking PR/manual job.
-- A local `detekt`/`ktlintCheck` attempt timed out before producing results; no static-analysis pass is claimed.
-- Attempted local `assembleDebug testDebugUnitTest` using only `/root/android-sdk`; resource processing failed because the SDK's AAPT2 daemon cannot start on this AArch64 host. A follow-up Kotlin compile with resource processing skipped stopped at KSP because the generated `R.jar` was unavailable. No local compile/test pass is claimed.
-- `git diff --check` passes for the current edits.
+### Done locally, pending CI
 
-## Immediate next steps
+- Added typed kotlinx-serialization routes and a `NavHost` for Home, Catalog(kind), Category, Detail(itemKey), Player, Search, Favorites, Settings sections, Downloads, Playlist Editor, and Source Editor(sourceId).
+- Routed catalog/category/item opening, offline playback, settings, downloads, and playlist editor through navigation callbacks.
+- Kept concrete route types at Navigation call sites to avoid runtime serializer lookup as `Any`; offline detail routes retain enough information to reopen a downloaded item after restoration.
+- Preserved category PIN gating on normal entry and re-checks it when an adult-category route is restored.
+- Kept details beneath Player routes, pop-to-mini-player behavior, PiP controls, and source credentials out of route arguments.
+- Moved navigation, Settings, source editor, TV link UI, and item actions out of `MainActivity.kt` into screen-oriented files.
+- Added Phase 7a navigation/PIN/miniplayer/PiP checks to `docs/MANUAL_QA.md`.
+- Reviewed current screens and callbacks in `MainActivity`, `AppVM`, catalog/home/category UI, Detail, Downloads, Settings and source editor.
+- Confirmed `navigation-compose:2.9.7` and the Kotlin serialization plugin are already configured.
 
-1. Review the compile-fix diff one more time; avoid unrelated UI changes.
-2. Commit and push once to `improvements`.
-3. Wait for CI and inspect failures with `gh run view <id> --log-failed | tail -60`; fix visible errors together and repeat only after review.
-4. Do not start Phase 7 until CI is green and the user explicitly says `continue`.
+### Next
+
+- Finish reviewing the complete Phase 7a diff, run `git diff --check`, then commit and push once to `improvements`.
+- Wait for the resulting CI run and inspect any failure. Do not begin Phase 7b until Phase 7a is green and the user authorizes proceeding.
+
+## Local verification limitation
+
+- Use only `ANDROID_HOME=/root/android-sdk` and `ANDROID_SDK_ROOT=/root/android-sdk`.
+- Local `ANDROID_HOME=/root/android-sdk ANDROID_SDK_ROOT=/root/android-sdk ./gradlew assembleDebug testDebugUnitTest` was attempted again for Phase 7a. It failed at `:app:processDebugResources`: the SDK's AAPT2 binary is x86-64 and cannot start on this `aarch64` host; no local compile or unit-test pass is claimed.
+- Do not claim a local Android build/test pass unless a new attempt actually succeeds.

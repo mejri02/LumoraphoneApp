@@ -22,6 +22,10 @@ Automated CI runs JVM unit tests only. Complete the device/emulator checks below
 
 ## Playback and data safety
 
+- [ ] Navigation: switch Home/Catalog/Favorites/Search, open a category, poster details, Settings, Downloads and source editor; verify system/app Back returns to the prior screen and restored tab/category state is retained.
+- [ ] Open an adult category with a PIN configured; verify the PIN gate still blocks the category until the correct PIN is entered.
+- [ ] Start playback from Home, Catalog, Search, Favorites and Downloads; verify minimizing returns to the invoking screen, the mini-player reopens the detail/player route, and closing playback returns to the same screen.
+- [ ] Enter fullscreen from a detail page; verify Back exits fullscreen to details, then Back minimizes playback; verify PiP entry/actions/exit preserve the navigation destination.
 - [ ] Live TV: verify channel-list overlay switches within the current category; verify up/down zapping still works.
 - [ ] VOD: double-tap left/right seeks 10 seconds and displays a visible indicator; long-press temporarily uses 2× speed and restores the prior speed.
 - [ ] Gesture controls: left-half vertical swipe changes brightness; right-half swipe changes volume; indicators appear and controls remain usable.

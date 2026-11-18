@@ -31,7 +31,7 @@ import kotlinx.coroutines.delay
 
 /** Small bar shown at the bottom while a video is minimized. Tap it to open the video again. */
 @Composable
-fun MiniPlayer(vm: AppVM, modifier: Modifier = Modifier) {
+fun MiniPlayer(vm: AppVM, modifier: Modifier = Modifier, onExpand: () -> Unit = { vm.expand() }) {
     val req = vm.playing ?: return
     val primary = MaterialTheme.colorScheme.primary
     var pos by remember(req.url) { mutableLongStateOf(0L) }
@@ -46,7 +46,7 @@ fun MiniPlayer(vm: AppVM, modifier: Modifier = Modifier) {
         }
     }
     Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface).clickable { vm.expand() }
+        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface).clickable { onExpand() }
     ) {
         Row(
             Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 4.dp),
@@ -81,11 +81,11 @@ fun MiniPlayer(vm: AppVM, modifier: Modifier = Modifier) {
 
 /** Full list of downloaded movies and episodes, opened from the top bar. */
 @Composable
-fun DownloadsScreen(vm: AppVM) {
-    BackHandler { vm.showDownloads = false }
+fun DownloadsScreen(vm: AppVM, onBack: () -> Unit = { vm.showDownloads = false }) {
+    BackHandler { onBack() }
     Column(Modifier.fillMaxSize().themeBackground().blockTouches().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.showDownloads = false }) { Icon(Icons.Default.ArrowBack, stringResource(R.string.common_back)) }
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, stringResource(R.string.common_back)) }
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.settings_downloads), fontSize = MaterialTheme.typography.titleLarge.fontSize, fontWeight = FontWeight.Bold)
                 if (vm.downloads.isNotEmpty()) {
@@ -121,6 +121,7 @@ fun DownloadsScreen(vm: AppVM) {
 
 @Composable
 fun DownloadRow(vm: AppVM, d: Download, modifier: Modifier = Modifier) {
+    val navigator = LocalAppNavigator.current
     val info = vm.dlInfo[d.item.key]
     val progressDescription = if (info != null && info.total > 0L) {
         stringResource(R.string.downloads_state_percent, info.percent)
@@ -146,7 +147,7 @@ fun DownloadRow(vm: AppVM, d: Download, modifier: Modifier = Modifier) {
                 )
             }
             when {
-                info?.ready == true -> IconButton(onClick = { vm.playOffline(d) }) { Icon(Icons.Default.PlayArrow, stringResource(R.string.player_play)) }
+                info?.ready == true -> IconButton(onClick = { navigator.openOffline(d) }) { Icon(Icons.Default.PlayArrow, stringResource(R.string.player_play)) }
                 info?.failed == true -> IconButton(onClick = { vm.download(d.item) }) { Icon(Icons.Default.Refresh, stringResource(R.string.common_retry)) }
                 info != null -> IconButton(onClick = { vm.download(d.item) }) {
                     Icon(

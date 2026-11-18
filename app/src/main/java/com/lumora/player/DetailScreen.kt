@@ -42,7 +42,13 @@ import androidx.core.view.WindowInsetsControllerCompat
 import coil3.compose.AsyncImage
 
 @Composable
-fun DetailScreen(vm: AppVM, item: Item) {
+fun DetailScreen(
+    vm: AppVM,
+    item: Item,
+    fullscreenRoute: Boolean = false,
+    onOpenPlayer: () -> Unit = {},
+    onExitPlayer: () -> Unit = {}
+) {
     val act = LocalContext.current as Activity
     val adaptiveInfo = androidx.compose.material3.adaptive.currentWindowAdaptiveInfo()
     val expandedWindow = adaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(
@@ -58,9 +64,11 @@ fun DetailScreen(vm: AppVM, item: Item) {
             vm.full = false
             act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
             handler.postDelayed({ act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }, 1500)
+            if (fullscreenRoute) onExitPlayer()
         } else {
             vm.full = true
             act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            onOpenPlayer()
         }
     }
 
@@ -68,6 +76,7 @@ fun DetailScreen(vm: AppVM, item: Item) {
         val w = act.window
         val c = WindowCompat.getInsetsController(w, w.decorView)
         if (full) {
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             c.hide(WindowInsetsCompat.Type.systemBars())
         } else {
@@ -79,9 +88,14 @@ fun DetailScreen(vm: AppVM, item: Item) {
     DisposableEffect(Unit) {
         onDispose {
             handler.removeCallbacksAndMessages(null)
-            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            val w = act.window
-            WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars())
+            // A route transition from DetailRoute to PlayerRoute briefly disposes the
+            // detail instance while another DetailScreen remains in fullscreen. Avoid
+            // undoing the new route's orientation/inset state during that transition.
+            if (!fullscreenRoute) {
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                val w = act.window
+                WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 

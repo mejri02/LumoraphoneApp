@@ -115,6 +115,7 @@ private fun homeData(vm: AppVM): HomeData {
 
 @Composable
 private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) {
+    val navigator = LocalAppNavigator.current
     val h = homeData(vm)
     val cw = h.cw
     val channels = h.channels
@@ -145,7 +146,7 @@ private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit
                             modifier = Modifier.width(128.dp),
                             ratio = 2f / 3f,
                             progress = if (p.dur > 0) p.pos.toFloat() / p.dur.toFloat() else 0f,
-                            onClick = { vm.open(p.item, auto = true) },
+                            onClick = { navigator.openItem(p.item, true) },
                             onLong = { vm.actionItem = p.item }
                         )
                     }
@@ -159,7 +160,7 @@ private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit
                     items(channels) { ch ->
                         PosterCard(
                             item = ch, modifier = Modifier.width(104.dp), ratio = 1f, fav = vm.isFav(ch),
-                            onClick = { vm.open(ch) }, onLong = { vm.actionItem = ch }
+                            onClick = { navigator.openItem(ch, false) }, onLong = { vm.actionItem = ch }
                         )
                     }
                 }
@@ -173,7 +174,7 @@ private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit
                         PosterCard(
                             item = m, modifier = Modifier.width(116.dp), ratio = 2f / 3f,
                             fav = vm.isFav(m), dl = vm.dlInfo[m.key],
-                            onClick = { vm.open(m) }, onLong = { vm.actionItem = m }
+                            onClick = { navigator.openItem(m, false) }, onLong = { vm.actionItem = m }
                         )
                     }
                 }
@@ -186,7 +187,7 @@ private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit
                     items(shows) { m ->
                         PosterCard(
                             item = m, modifier = Modifier.width(116.dp), ratio = 2f / 3f, fav = vm.isFav(m),
-                            onClick = { vm.open(m) }, onLong = { vm.actionItem = m }
+                            onClick = { navigator.openItem(m, false) }, onLong = { vm.actionItem = m }
                         )
                     }
                 }
@@ -278,7 +279,8 @@ private fun GroupCard(
 }
 
 @Composable
-fun CatalogTab(vm: AppVM, requestedKind: String = "vod") {
+fun CatalogTab(vm: AppVM, requestedKind: String = "vod", onSelectKind: (String) -> Unit = {}) {
+    val navigator = LocalAppNavigator.current
     val kinds = listOf(
         Triple("live", stringResource(R.string.catalog_live_tv), Icons.Default.LiveTv),
         Triple("vod", stringResource(R.string.home_movies), Icons.Default.Movie),
@@ -342,7 +344,7 @@ fun CatalogTab(vm: AppVM, requestedKind: String = "vod") {
                 Row(
                     Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
                         .background(if (on) Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary, accent2())) else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent)))
-                    .clickable { k = i; gq = "" }
+                    .clickable { k = i; gq = ""; onSelectKind(p.first) }
                     .semantics { selected = on; role = Role.Tab }
                     .heightIn(min = 48.dp).padding(vertical = 10.dp),
                     horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
@@ -423,16 +425,16 @@ fun CatalogTab(vm: AppVM, requestedKind: String = "vod") {
                             pinnedLabel = stringResource(R.string.home_recently_opened)
                         ) {
                             if (lockedRecent) pending = recentlyOpened.name
-                            else vm.openCategory(GroupRef(kind, recentlyOpened.name))
+                            else navigator.openCategory(GroupRef(kind, recentlyOpened.name))
                         }
                     }
                     if (gq.isBlank()) item {
-                        GroupCard(GroupInfo("", all.size, ""), kind, kinds[k].third, true, false) { vm.openCategory(GroupRef(kind, "")) }
+                        GroupCard(GroupInfo("", all.size, ""), kind, kinds[k].third, true, false) { navigator.openCategory(GroupRef(kind, "")) }
                     }
                 items(shown.orEmpty()) { g ->
                         val lk = vm.locked(g.name)
                         GroupCard(g, kind, kinds[k].third, false, lk, itemModifier = Modifier.animateItem()) {
-                            if (lk) pending = g.name else vm.openCategory(GroupRef(kind, g.name))
+                            if (lk) pending = g.name else navigator.openCategory(GroupRef(kind, g.name))
                         }
                     }
                 }
@@ -440,12 +442,12 @@ fun CatalogTab(vm: AppVM, requestedKind: String = "vod") {
         }
         }
     }
-    pending?.let { g -> PinUnlock(vm, { vm.openCategory(GroupRef(kind, g)); pending = null }) { pending = null } }
+    pending?.let { g -> PinUnlock(vm, { navigator.openCategory(GroupRef(kind, g)); pending = null }) { pending = null } }
 }
 
 @Composable
-fun CategoryScreen(vm: AppVM, ref: GroupRef) {
-    BackHandler { vm.openGroup = null }
+fun CategoryScreen(vm: AppVM, ref: GroupRef, onBack: () -> Unit = { vm.openGroup = null }) {
+    BackHandler { onBack() }
     val all = vm.visibleItems(ref.kind)
     var q by remember(ref) { mutableStateOf("") }
     var channelSort by rememberSaveable(ref.kind, ref.name) { mutableStateOf("name") }
@@ -500,7 +502,7 @@ fun CategoryScreen(vm: AppVM, ref: GroupRef) {
     val title = if (ref.name.isEmpty()) when (ref.kind) { "live" -> "All channels"; "vod" -> "All movies"; else -> "All series" } else ref.name
     Column(Modifier.fillMaxSize().themeBackground().blockTouches().statusBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.openGroup = null }) { Icon(Icons.Default.ArrowBack, stringResource(R.string.common_back)) }
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, stringResource(R.string.common_back)) }
             Column(Modifier.weight(1f)) {
                 Text(title, fontSize = MaterialTheme.typography.titleLarge.fontSize, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(pluralStringResource(R.plurals.item_count, filtered.baseCount, filtered.baseCount), fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -583,6 +585,7 @@ fun FavoritesTab(vm: AppVM) {
 
 @Composable
 fun SearchTab(vm: AppVM) {
+    val navigator = LocalAppNavigator.current
     var q by remember { mutableStateOf("") }
     LaunchedEffect(vm.activeSrc) { listOf("live", "vod", "series").forEach { vm.load(it) } }
     val live = vm.visibleItems("live")
@@ -670,7 +673,12 @@ fun SearchTab(vm: AppVM) {
             else {
                 val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 LazyColumn(Modifier.weight(1f).restoreChildFocus(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + nav), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(res, key = { it.key }) { item -> SearchRow(vm, item, Modifier.animateItem()) { vm.addRecentSearch(dq); vm.open(item) } }
+                    items(res, key = { it.key }) {
+                        item -> SearchRow(vm, item, Modifier.animateItem()) {
+                            vm.addRecentSearch(dq)
+                            navigator.openItem(item, false)
+                        }
+                    }
                     if (total > res.size) item {
                         TextButton(onClick = { limit += 300 }, modifier = Modifier.fillMaxWidth()) {
                             val remaining = total - res.size
@@ -684,10 +692,11 @@ fun SearchTab(vm: AppVM) {
 }
 
 @Composable
-private fun SearchRow(vm: AppVM, it: Item, modifier: Modifier = Modifier, onOpen: () -> Unit = { vm.open(it) }) {
+private fun SearchRow(vm: AppVM, it: Item, modifier: Modifier = Modifier, onOpen: (() -> Unit)? = null) {
+    val navigator = LocalAppNavigator.current
     val live = it.kind == "live"
     Row(
-        modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { onOpen() }
+        modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { onOpen?.invoke() ?: navigator.openItem(it, false) }
             .semantics { role = Role.Button },
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -718,6 +727,7 @@ private fun SearchRow(vm: AppVM, it: Item, modifier: Modifier = Modifier, onOpen
 
 @Composable
 private fun WideRail(vm: AppVM, items: List<Item>, kicker: String? = null) {
+    val navigator = LocalAppNavigator.current
     val progressByKey = remember(vm.progress.toList()) { vm.progress.associateBy { it.item.key } }
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -730,7 +740,7 @@ private fun WideRail(vm: AppVM, items: List<Item>, kicker: String? = null) {
                 kicker = kicker ?: if (item.kind == "live") "LIVE" else null,
                 progress = progressByKey[item.key]
                     ?.let { p -> if (p.dur > 0) p.pos.toFloat() / p.dur.toFloat() else -1f } ?: -1f,
-                onClick = { vm.open(item, auto = true) }
+                onClick = { navigator.openItem(item, true) }
             )
         }
     }
@@ -739,6 +749,7 @@ private fun WideRail(vm: AppVM, items: List<Item>, kicker: String? = null) {
 /** Wide 16:9 artwork, a hero banner and generous rails. */
 @Composable
 private fun HomeCinema(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) {
+    val navigator = LocalAppNavigator.current
     val h = homeData(vm)
     val hero = h.movies.firstOrNull() ?: h.shows.firstOrNull() ?: h.channels.firstOrNull()
     LazyColumn(Modifier.fillMaxSize().restoreChildFocus(), contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -757,8 +768,8 @@ private fun HomeCinema(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit)
                     item = hero,
                     kicker = if (hero.kind == "live") "Live on Lumore" else "Featured tonight",
                     subtitle = listOf(hero.group, hero.plot).filter { it.isNotBlank() }.joinToString("  ·  "),
-                    onPlay = { vm.open(hero, auto = true) },
-                    onDetails = { vm.open(hero, auto = false) }
+                    onPlay = { navigator.openItem(hero, true) },
+                    onDetails = { navigator.openItem(hero, false) }
                 )
             }
         }
@@ -784,6 +795,7 @@ private fun HomeCinema(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit)
 /** Bright, list-first layout with soft glass cards. */
 @Composable
 private fun HomeGlass(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) {
+    val navigator = LocalAppNavigator.current
     val h = homeData(vm)
     val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
     val greeting = when {
@@ -822,7 +834,7 @@ private fun HomeGlass(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) 
                     item = p.item,
                     subtitle = if (p.dur > 0) "${((p.pos * 100) / p.dur).coerceIn(0L, 100L)}% watched" else "In progress",
                     progress = if (p.dur > 0) p.pos.toFloat() / p.dur.toFloat() else -1f,
-                    onClick = { vm.open(p.item, auto = true) }
+                    onClick = { navigator.openItem(p.item, true) }
                 )
             }
         }
@@ -831,7 +843,7 @@ private fun HomeGlass(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(h.channels.take(14), key = { it.key }) { ch ->
-                        Column(Modifier.width(92.dp).clip(RoundedCornerShape(16.dp)).clickable { vm.open(ch) }) {
+                        Column(Modifier.width(92.dp).clip(RoundedCornerShape(16.dp)).clickable { navigator.openItem(ch, false) }) {
                             Box(
                                 Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -852,7 +864,7 @@ private fun HomeGlass(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(h.movies, key = { it.key }) { m ->
-                        PosterCard(m, Modifier.width(112.dp), fav = vm.isFav(m), onClick = { vm.open(m) }, onLong = { vm.actionItem = m })
+                        PosterCard(m, Modifier.width(112.dp), fav = vm.isFav(m), onClick = { navigator.openItem(m, false) }, onLong = { vm.actionItem = m })
                     }
                 }
             }
@@ -862,7 +874,7 @@ private fun HomeGlass(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(h.shows, key = { it.key }) { m ->
-                        PosterCard(m, Modifier.width(112.dp), fav = vm.isFav(m), onClick = { vm.open(m) }, onLong = { vm.actionItem = m })
+                        PosterCard(m, Modifier.width(112.dp), fav = vm.isFav(m), onClick = { navigator.openItem(m, false) }, onLong = { vm.actionItem = m })
                     }
                 }
             }
@@ -879,6 +891,7 @@ private fun HomeNeon(
     onAddSource: () -> Unit,
     onOpenCatalog: (String) -> Unit
 ) {
+    val navigator = LocalAppNavigator.current
     val h = homeData(vm)
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
@@ -910,7 +923,7 @@ private fun HomeNeon(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                NeonAction("Downloads", Icons.Default.Download) { vm.showDownloads = true }
+                NeonAction("Downloads", Icons.Default.Download) { navigator.openDownloads() }
                 NeonAction("Favorites", Icons.Default.Star) { onFavorites() }
             }
         }
@@ -925,7 +938,7 @@ private fun HomeNeon(
                                     Modifier.weight(1f).aspectRatio(1.25f).clip(RoundedCornerShape(8.dp))
                                         .background(MaterialTheme.colorScheme.surfaceVariant)
                                         .border(1.dp, primary.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
-                                        .clickable { vm.open(ch) }
+                                        .clickable { navigator.openItem(ch, false) }
                                 ) {
                                     if (ch.logo.startsWith("http")) AsyncImage(
                                         model = ch.logo, contentDescription = ch.name, contentScale = ContentScale.Fit,
