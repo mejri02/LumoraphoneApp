@@ -1,4 +1,3 @@
-import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -28,7 +27,8 @@ android {
     val ks = System.getenv("CM_KEYSTORE_PATH") ?: System.getenv("KEYSTORE_FILE")
     val storePass = System.getenv("CM_KEYSTORE_PASSWORD") ?: System.getenv("KEYSTORE_PASSWORD")
     val alias = System.getenv("CM_KEY_ALIAS") ?: System.getenv("KEY_ALIAS")
-    val keyPass = System.getenv("CM_KEY_PASSWORD")
+    val keyPass =
+        System.getenv("CM_KEY_PASSWORD")
         ?: System.getenv("KEY_PASSWORD")
         ?: storePass
 
@@ -155,7 +155,7 @@ tasks.register<JavaExec>("detekt") {
     mainClass.set("dev.detekt.cli.Main")
     args(
         "--input",
-        "${projectDir}/src/main/java,${projectDir}/src/test/java",
+        "$projectDir/src/main/java:$projectDir/src/test/java",
         "--config",
         rootProject.file("config/detekt/detekt.yml").absolutePath,
         "--baseline",

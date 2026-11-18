@@ -32,4 +32,24 @@ object AppModule {
     @Provides
     @Singleton
     fun provideTvLink(): TvLink = TvLink
+
+    @Provides
+    @Singleton
+    fun provideSettingsStorage(store: Store): SettingsStorage = LegacySettingsStorage(store)
+
+    @Provides
+    @Singleton
+    fun provideSourcesStorage(store: Store): SourcesStorage = LegacySourcesStorage(store)
+
+    @Provides
+    @Singleton
+    fun provideCatalogStorage(cache: CatalogCache): CatalogStorage = LegacyCatalogStorage(cache)
+
+    @Provides
+    @Singleton
+    fun provideLibraryStorage(store: Store): LibraryStorage = LegacyLibraryStorage(store)
+
+    @Provides
+    @Singleton
+    fun provideDownloadsStorage(store: Store): DownloadsStorage = LegacyDownloadsStorage(store)
 }

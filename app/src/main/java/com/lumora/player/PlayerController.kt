@@ -1,0 +1,54 @@
+package com.lumora.player
+
+import android.content.Context
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class PlayerControllerState(
+    val attached: Boolean = false,
+    val title: String = ""
+)
+
+/**
+ * Owns the Media3 session and service hookup while AppVM remains the compatibility facade used by
+ * the existing screens. Moving this boundary first avoids changing the player protocol in 7c.
+ */
+@OptIn(UnstableApi::class)
+@Singleton
+class PlayerController @Inject constructor(
+    @ApplicationContext
+    private val context: Context
+) {
+    private var mediaSession: MediaSession? = null
+    private val _state = MutableStateFlow(PlayerControllerState())
+    val state: StateFlow<PlayerControllerState> = _state.asStateFlow()
+
+    fun attach(player: ExoPlayer, title: String) {
+        releaseSession()
+        mediaSession = runCatching { MediaSession.Builder(context, player).build() }.getOrNull()
+        PlaybackService.session = mediaSession
+        PlaybackService.start(context, title)
+        _state.value = PlayerControllerState(attached = mediaSession != null, title = title)
+    }
+
+    fun release(player: ExoPlayer? = null) {
+        releaseSession()
+        player?.release()
+        PlaybackService.stop(context)
+    }
+
+    private fun releaseSession() {
+        PlaybackService.session = null
+        runCatching { mediaSession?.release() }
+        mediaSession = null
+        _state.value = PlayerControllerState()
+    }
+}

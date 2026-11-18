@@ -8,7 +8,6 @@ import androidx.annotation.StringRes
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
-import android.os.Environment
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -34,6 +33,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -101,7 +103,36 @@ private fun adaptiveSelector(mode: String, brokenHw: Set<String>): MediaCodecSel
     }
 
 @HiltViewModel
-class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
+class AppVM @Inject constructor(
+    app: Application,
+    private val settingsRepository: SettingsRepository,
+    private val parentalControl: ParentalControl,
+    private val sourcesRepository: SourcesRepository,
+    private val catalogRepository: CatalogRepository,
+    private val libraryRepository: LibraryRepository,
+    private val downloadsRepository: DownloadsRepository,
+    private val playerController: PlayerController
+) : AndroidViewModel(app) {
+    val uiState: AppUiStateFlow = combine(
+        settingsRepository.state,
+        sourcesRepository.state,
+        libraryRepository.state,
+        downloadsRepository.downloads,
+        playerController.state
+    ) { settings, sources, library, downloads, player ->
+        AppUiState(settings, sources, library, downloads, player)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        AppUiState(
+            settingsRepository.state.value,
+            sourcesRepository.state.value,
+            libraryRepository.state.value,
+            downloadsRepository.downloads.value,
+            playerController.state.value
+        )
+    )
+
     private fun text(@StringRes id: Int, vararg args: Any): String =
         getApplication<Application>().getString(id, *args)
 
@@ -138,74 +169,52 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
     var episodes by mutableStateOf<List<Item>>(emptyList())
     var episodesLoading by mutableStateOf(false)
     val updatedAt = mutableStateMapOf<String, Long>()
-    var refreshHours by mutableStateOf(Store.getString("refreshH", "6").toIntOrNull() ?: 6)
+    var refreshHours by mutableStateOf(settingsRepository.state.value.refreshHours)
     private var detailJob: Job? = null
     private var detailRequestId = 0
     var showSettings by mutableStateOf(false)
-    var sort by mutableStateOf(Store.getString("sort", "count"))
-    var itemSort by mutableStateOf(Store.getString("itemSort", "latest"))
-    var resumeOn by mutableStateOf(Store.getBool("resume", true))
+    var sort by mutableStateOf(settingsRepository.state.value.sort)
+    var itemSort by mutableStateOf(settingsRepository.state.value.itemSort)
+    var resumeOn by mutableStateOf(settingsRepository.state.value.resumeOn)
     // Stored hashed (see Pin.kt). Legacy clear-text PINs are upgraded right here.
     var pin by mutableStateOf(
-        Store.getString("pin", "").let { raw ->
-            if (raw.isNotEmpty() && !Pin.isHashed(raw)) {
-                val h = if (raw.length == 4 && raw.all { c -> c.isDigit() }) Pin.hash(raw) else ""
-                Store.putString("pin", h)
-                h
-            } else raw
-        }
+        parentalControl.loadPin()
     )
     var unlocked by mutableStateOf(false)
-    private var pinFails = Store.getString("pinFails", "0").toIntOrNull() ?: 0
 
     /** Seconds the PIN prompt stays locked after too many wrong tries (0 = not locked). */
     fun pinLockLeft(): Long {
-        val until = Store.getString("pinLockUntil", "0").toLongOrNull() ?: 0L
-        val now = System.currentTimeMillis()
-        return if (until <= now) 0L else (until - now + 999L) / 1000L
+        return parentalControl.pinLockLeft()
     }
 
     /** Checks [entered] with brute-force protection. Returns true and resets the counter when right. */
     fun tryPin(entered: String): Boolean {
-        if (pin.isEmpty()) return true
-        if (pinLockLeft() > 0L) return false
-        if (Pin.verify(entered, pin)) {
-            pinFails = 0
-            Store.putString("pinFails", "0")
-            return true
-        }
-        pinFails++
-        Store.putString("pinFails", pinFails.toString())
-        val wait = Pin.lockSeconds(pinFails)
-        if (wait > 0L) Store.putString("pinLockUntil", (System.currentTimeMillis() + wait * 1000L).toString())
-        return false
+        return parentalControl.tryPin(entered, pin)
     }
-    var accentIdx by mutableStateOf(Store.getString("accent", "0").toIntOrNull() ?: 0)
+    var accentIdx by mutableStateOf(settingsRepository.state.value.accentIdx)
     // Full UI theme; index 0 preserves the original Lumora appearance.
-    var themeIdx by mutableStateOf(Store.getString("uiTheme", "0").toIntOrNull()?.coerceIn(0, THEME_COUNT - 1) ?: 0)
-    var castOn by mutableStateOf(Store.getBool("castOn", true))
-    var autoNext by mutableStateOf(Store.getBool("autoNext", true))
-    var keepOn by mutableStateOf(Store.getBool("keepOn", true))
-    var gridSize by mutableStateOf(Store.getString("grid", "1").toIntOrNull()?.coerceIn(0, 2) ?: 1)
-    var backgroundDimming by mutableIntStateOf(
-        Store.getString("backgroundDimming", "40").toIntOrNull()?.coerceIn(0, 80) ?: 40
-    )
-    var wifiOnly by mutableStateOf(Store.getBool("wifiOnly", false))
+    var themeIdx by mutableStateOf(settingsRepository.state.value.themeIdx)
+    var castOn by mutableStateOf(settingsRepository.state.value.castOn)
+    var autoNext by mutableStateOf(settingsRepository.state.value.autoNext)
+    var keepOn by mutableStateOf(settingsRepository.state.value.keepOn)
+    var gridSize by mutableStateOf(settingsRepository.state.value.gridSize)
+    var backgroundDimming by mutableIntStateOf(settingsRepository.state.value.backgroundDimming)
+    var wifiOnly by mutableStateOf(settingsRepository.state.value.wifiOnly)
     // Opt-in: accept self-signed / expired certificates from IPTV providers (never for the Stalker relay).
-    var insecureTls by mutableStateOf(Store.getBool("insecureTls", false).also { Net.allowInsecureTls = it })
-    var speed by mutableStateOf(Store.getString("speed", "1").toFloatOrNull()?.coerceIn(0.5f, 2f) ?: 1f)
-    var smartDecoderOn by mutableStateOf(Store.getBool("smartDecoderOn", true))
+    var insecureTls by mutableStateOf(settingsRepository.state.value.insecureTls.also { Net.allowInsecureTls = it })
+    var speed by mutableStateOf(settingsRepository.state.value.speed)
+    var smartDecoderOn by mutableStateOf(settingsRepository.state.value.smartDecoderOn)
         private set
-    var playlistEditorOn by mutableStateOf(Store.getBool("playlistEditorOn", true))
+    var playlistEditorOn by mutableStateOf(settingsRepository.state.value.playlistEditorOn)
         private set
-    var mergeFavoritesOn by mutableStateOf(Store.getBool("mergeFavoritesOn", false))
+    var mergeFavoritesOn by mutableStateOf(settingsRepository.state.value.mergeFavoritesOn)
         private set
     var showPlaylistEditor by mutableStateOf(false)
     private var customizationVersion by mutableIntStateOf(0)
 
     // ---------- new 1.8 UI options ----------
     /** fit | zoom | fill — remembered between sessions. */
-    var aspectMode by mutableStateOf(Store.getString("aspect", "fit"))
+    var aspectMode by mutableStateOf(settingsRepository.state.value.aspectMode)
 
     fun cycleAspect() {
         aspectMode = when (aspectMode) {
@@ -213,12 +222,12 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
             "zoom" -> "fill"
             else -> "fit"
         }
-        Store.putString("aspect", aspectMode)
+        settingsRepository.setAspectMode(aspectMode)
     }
 
     fun changeAspect(mode: String) {
         aspectMode = if (mode == "zoom" || mode == "fill") mode else "fit"
-        Store.putString("aspect", aspectMode)
+        settingsRepository.setAspectMode(aspectMode)
     }
 
     fun aspectLabel(): String = when (aspectMode) {
@@ -228,23 +237,20 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
     }
 
     /** Last searches, newest first, stored as a single escaped preference string. */
-    var recentSearches by mutableStateOf(loadRecentSearches())
+    var recentSearches by mutableStateOf(settingsRepository.recentSearches())
         private set
-
-    private fun loadRecentSearches(): List<String> =
-        Store.getString("recentSearches", "").split('\u0001').map { it.trim() }.filter { it.isNotEmpty() }.take(8)
 
     fun addRecentSearch(q: String) {
         val v = q.trim()
         if (v.length < 2) return
         val next = (listOf(v) + recentSearches.filterNot { it.equals(v, true) }).take(8)
         recentSearches = next
-        Store.putString("recentSearches", next.joinToString("\u0001"))
+        settingsRepository.setRecentSearches(next)
     }
 
     fun clearRecentSearches() {
         recentSearches = emptyList()
-        Store.putString("recentSearches", "")
+        settingsRepository.setRecentSearches(emptyList())
         message = text(R.string.message_search_history_cleared)
     }
 
@@ -272,7 +278,6 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
 
     // ---------- player state: lives here so playback keeps going when minimized or in picture-in-picture ----------
     var exo: ExoPlayer? = null
-    private var mediaSession: androidx.media3.session.MediaSession? = null
     var isPlaying by mutableStateOf(false)
     var buffering by mutableStateOf(true)
     var playerError by mutableStateOf("")
@@ -290,14 +295,15 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
 
     init {
         // Online subtitle API integration removed; subtitles are loaded from local files.
-        sources.addAll(Store.sources())
-        activeSrc = Store.getString("activeSrc").ifEmpty { sources.firstOrNull()?.id ?: "" }
-        favs.addAll(Store.favsFor(activeSrc))
-        progress.addAll(Store.progressFor(activeSrc))
-        viewed.addAll(Store.viewsFor(activeSrc))
-        downloads.addAll(Store.downloads())
+        sources.addAll(sourcesRepository.load())
+        activeSrc = sourcesRepository.activeId().ifEmpty { sources.firstOrNull()?.id ?: "" }
+        val library = libraryRepository.load(activeSrc)
+        favs.addAll(library.favorites)
+        progress.addAll(library.progress)
+        viewed.addAll(library.viewed)
+        downloads.addAll(downloadsRepository.load())
         // One-time copy of the legacy global lists into per-source lists.
-        Store.migrate(activeSrc)
+        sourcesRepository.select(activeSrc)
     }
 
     fun src(): Source? = sources.firstOrNull { it.id == activeSrc } ?: sources.firstOrNull()
@@ -351,7 +357,7 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
     fun favoriteItems(): List<Item> {
         @Suppress("UNUSED_VARIABLE") val refresh = customizationVersion
         val list = if (playlistEditorOn && mergeFavoritesOn) {
-            sources.flatMap { Store.favsFor(it.id) }
+            sources.flatMap { libraryRepository.load(it.id).favorites }
         } else {
             favs.toList()
         }
@@ -360,7 +366,7 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
 
     fun setSmartDecoder(enabled: Boolean) {
         smartDecoderOn = enabled
-        Store.putBool("smartDecoderOn", enabled)
+        settingsRepository.setSmartDecoder(enabled)
         val current = playing
         if (current != null && exo != null) {
             releasePlayer()
@@ -370,14 +376,14 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
 
     fun setPlaylistEditor(enabled: Boolean) {
         playlistEditorOn = enabled
-        Store.putBool("playlistEditorOn", enabled)
+        settingsRepository.setPlaylistEditor(enabled)
         if (!enabled) showPlaylistEditor = false
         customizationVersion++
     }
 
     fun setMergeFavorites(enabled: Boolean) {
         mergeFavoritesOn = enabled
-        Store.putBool("mergeFavoritesOn", enabled)
+        settingsRepository.setMergeFavorites(enabled)
         customizationVersion++
     }
 
@@ -414,25 +420,16 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
     fun accentInt(): Int = accents[accentIdx.coerceIn(0, accents.size - 1)]
     fun changeAccent(i: Int) {
         accentIdx = i.coerceIn(0, accents.size - 1)
-        Store.putString("accent", accentIdx.toString())
+        settingsRepository.setAccent(accentIdx)
     }
 
     fun changeTheme(i: Int) {
         themeIdx = i.coerceIn(0, THEME_COUNT - 1)
-        Store.putString("uiTheme", themeIdx.toString())
+        settingsRepository.setTheme(themeIdx)
     }
 
     /** Same identity the view-model uses for caches and account info (the Settings screen needs it too). */
-    fun cacheKey(s: Source): String = sourceCacheKey(s)
-
-    private fun sourceCacheKey(s: Source): String {
-        // Include credentials in cache identity so an edited Xtream account never sees old lists.
-        val raw = "${s.type}|${s.url.trim().trimEnd('/')}|${s.user.trim()}|${s.pass}|${s.format}|${s.mac}|${s.proxy}"
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(raw.toByteArray(Charsets.UTF_8))
-            .take(12).joinToString("") { "%02x".format(it) }
-        return "${s.id}_$digest"
-    }
+    fun cacheKey(s: Source): String = catalogRepository.cacheKey(s)
 
     fun selectSource(id: String) {
         cancelDetailRequest()
@@ -444,14 +441,14 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
         full = false
         minimized = false
         activeSrc = id
-        Store.migrate(id)
-        Store.putString("activeSrc", id)
+        sourcesRepository.select(id)
         favs.clear()
-        favs.addAll(Store.favsFor(id))
+        val library = libraryRepository.load(id)
+        favs.addAll(library.favorites)
         progress.clear()
-        progress.addAll(Store.progressFor(id))
+        progress.addAll(library.progress)
         viewed.clear()
-        viewed.addAll(Store.viewsFor(id))
+        viewed.addAll(library.viewed)
         catalog.clear()
         loading.clear()
         catalogErrors.clear()
@@ -478,9 +475,9 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
     fun saveSource(s: Source) {
         val i = sources.indexOfFirst { it.id == s.id }
         // Cached lists are keyed by credentials; drop the old ones so edits do not leave orphans.
-        if (i >= 0 && sourceCacheKey(sources[i]) != sourceCacheKey(s)) CatalogCache.clearSource(sourceCacheKey(sources[i]))
+        if (i >= 0 && cacheKey(sources[i]) != cacheKey(s)) catalogRepository.clearSourceKey(cacheKey(sources[i]))
         if (i >= 0) sources[i] = s else sources.add(s)
-        Store.saveSources(sources)
+        sourcesRepository.saveAll(sources)
         catalog.clear()
         loading.clear()
         catalogErrors.clear()
@@ -492,19 +489,18 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
     fun deleteSource(id: String) {
         // Remove cached lists and per-source favorites/progress so a later re-add starts clean.
         val gone = sources.firstOrNull { it.id == id }
-        CatalogCache.clearSource(id)
-        if (gone != null) CatalogCache.clearSource(cacheKey(gone))
+        if (gone != null) catalogRepository.clearSource(gone)
         Store.removeSourceData(id)
         // The imported M3U file of this source is no longer needed.
         runCatching { java.io.File(getApplication<Application>().filesDir, "playlists/$id.m3u").delete() }
         sources.removeAll { it.id == id }
-        Store.saveSources(sources)
+        sourcesRepository.saveAll(sources)
         if (activeSrc == id) selectSource(sources.firstOrNull()?.id ?: "")
     }
 
     fun refreshAccountInfo(s: Source, force: Boolean = false) {
         if (s.type != "xtream") return
-        val key = sourceCacheKey(s)
+        val key = cacheKey(s)
         // Already known (or loading): do not hit the provider again. Only a failed lookup is retried.
         if (!force && accountExpiry[key]?.let { it != text(R.string.error_account_expiry) } == true) return
         accountExpiry[key] = text(R.string.account_subscription_loading)
@@ -580,10 +576,7 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
     }
 
     private fun stale(s: Source, kind: String): Boolean {
-        val t = CatalogCache.time(sourceCacheKey(s), kind)
-        if (t == 0L) return true
-        if (refreshHours <= 0) return false
-        return System.currentTimeMillis() - t > refreshHours * 3_600_000L
+        return catalogRepository.isStale(s, kind, refreshHours)
     }
 
     /** Opens the lists from the phone storage first (instant), then refreshes from the server only when they are old. */
@@ -599,30 +592,30 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
                 if (!have && !force) {
                     val kinds = if (s.type == "m3u") listOf("live", "vod", "series") else listOf(kind)
                     for (k in kinds) {
-                        val c = CatalogCache.read(sourceCacheKey(s), k)
-                        if (c != null && src()?.let { sourceCacheKey(it) } == sourceCacheKey(s)) {
+                        val c = catalogRepository.read(s, k)
+                        if (c != null && src()?.let(catalogRepository::cacheKey) == catalogRepository.cacheKey(s)) {
                             catalog[k] = c
-                            updatedAt[k] = CatalogCache.time(sourceCacheKey(s), k)
+                            updatedAt[k] = catalogRepository.time(s, k)
                         }
                     }
                 }
                 if (force || !catalog.containsKey(kind) || stale(s, kind)) {
                     if (s.type == "xtream" || s.type == "stalker") {
                         val list = if (s.type == "xtream") Xtream.catalog(s, kind) else Stalker.catalog(s, kind)
-                        if (src()?.let { sourceCacheKey(it) } == sourceCacheKey(s)) {
+                        if (src()?.let(catalogRepository::cacheKey) == catalogRepository.cacheKey(s)) {
                             catalog[kind] = list
                             updatedAt[kind] = System.currentTimeMillis()
                             catalogErrors.remove(kind)
                         }
-                        CatalogCache.write(sourceCacheKey(s), kind, list)
+                        catalogRepository.write(s, kind, list)
                     } else {
                         val r = Net.stream(s.url.trim(), 300) { rd ->
                             M3u.parse(rd.buffered().lineSequence(), s.id)
                         }
-                        CatalogCache.write(sourceCacheKey(s), "live", r.first)
-                        CatalogCache.write(sourceCacheKey(s), "vod", r.second)
-                        CatalogCache.write(sourceCacheKey(s), "series", emptyList())
-                        if (src()?.let { sourceCacheKey(it) } == sourceCacheKey(s)) {
+                        catalogRepository.write(s, "live", r.first)
+                        catalogRepository.write(s, "vod", r.second)
+                        catalogRepository.write(s, "series", emptyList())
+                        if (src()?.let(catalogRepository::cacheKey) == catalogRepository.cacheKey(s)) {
                             catalog["live"] = r.first
                             catalog["vod"] = r.second
                             catalog["series"] = emptyList()
@@ -636,7 +629,7 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
-                if (src()?.let { sourceCacheKey(it) } == sourceCacheKey(s)) {
+                if (src()?.let(catalogRepository::cacheKey) == catalogRepository.cacheKey(s)) {
                     if (!catalog.containsKey(kind)) catalog[kind] = emptyList()
                     catalogErrors[kind] = if (e is OutOfMemoryError) text(R.string.error_playlist_too_large)
                     else e.message ?: text(R.string.error_network)
@@ -645,7 +638,7 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-            if (src()?.let { sourceCacheKey(it) } == sourceCacheKey(s)) loading[key] = false
+            if (src()?.let(catalogRepository::cacheKey) == catalogRepository.cacheKey(s)) loading[key] = false
         }
     }
 
@@ -656,11 +649,11 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
 
     fun changeRefresh(h: Int) {
         refreshHours = h
-        Store.putString("refreshH", h.toString())
+        settingsRepository.setRefreshHours(h)
     }
 
     fun clearCache() {
-        CatalogCache.clear()
+        catalogRepository.clear()
         catalog.clear()
         updatedAt.clear()
         message = text(R.string.message_lists_cleared)
@@ -669,7 +662,7 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
     // ---------- sorting of posters ----------
     fun changeItemSort(v: String) {
         itemSort = v
-        Store.putString("itemSort", v)
+        settingsRepository.setItemSort(v)
     }
 
     fun sortItems(list: List<Item>, selectedSort: String = itemSort): List<Item> =
@@ -678,23 +671,23 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
     // ---------- favorites ----------
     fun isFav(it: Item): Boolean =
         if (it.srcId.isBlank() || it.srcId == activeSrc) favs.any { f -> f.key == it.key }
-        else Store.favsFor(it.srcId).any { f -> f.key == it.key }
+        else libraryRepository.load(it.srcId).favorites.any { f -> f.key == it.key }
 
     fun toggleFav(it: Item) {
         if (it.srcId.isBlank()) return
         if (it.srcId != activeSrc) {
             // Offline files opened from Downloads keep the account id they were downloaded from.
             if (srcOf(it.srcId) == null) return
-            val list = Store.favsFor(it.srcId).toMutableList()
+            val list = libraryRepository.load(it.srcId).favorites.toMutableList()
             val i = list.indexOfFirst { f -> f.key == it.key }
             if (i >= 0) list.removeAt(i) else list.add(0, it)
-            Store.saveFavsFor(it.srcId, list)
+            libraryRepository.saveFavorites(it.srcId, list)
             customizationVersion++
             return
         }
         val i = favs.indexOfFirst { f -> f.key == it.key }
         if (i >= 0) favs.removeAt(i) else favs.add(0, it)
-        Store.saveFavsFor(activeSrc, favs)
+        libraryRepository.saveFavorites(activeSrc, favs)
         customizationVersion++
     }
 
@@ -1015,10 +1008,7 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
         exo = p
         p.prepare()
         // A media session gives lock-screen / Bluetooth / headset controls and a proper media notification.
-        runCatching { mediaSession?.release() }
-        mediaSession = runCatching { androidx.media3.session.MediaSession.Builder(ctx, p).build() }.getOrNull()
-        PlaybackService.session = mediaSession
-        PlaybackService.start(ctx, req.title)
+        playerController.attach(p, req.title)
 
         viewModelScope.launch {
             var lastFrames = -1
@@ -1172,12 +1162,8 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
 
     fun releasePlayer() {
         saveCurrentProgress()
-        PlaybackService.session = null
-        runCatching { mediaSession?.release() }
-        mediaSession = null
-        exo?.release()
+        playerController.release(exo)
         exo = null
-        PlaybackService.stop(getApplication())
         playerUrl = ""
         playerItem = null
         playerKind = ""
@@ -1347,19 +1333,19 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
         if (item.srcId == activeSrc) {
             progress.removeAll { p -> p.item.key == item.key }
             if (!finished) progress.add(0, entry)
-            Store.saveProgressFor(activeSrc, progress)
+            libraryRepository.saveProgress(activeSrc, progress)
         } else {
             // Offline plays carry the id of the account they came from; remember them there.
-            val list = Store.progressFor(item.srcId).toMutableList()
+            val list = libraryRepository.load(item.srcId).progress.toMutableList()
             list.removeAll { p -> p.item.key == item.key }
             if (!finished) list.add(0, entry)
-            Store.saveProgressFor(item.srcId, list)
+            libraryRepository.saveProgress(item.srcId, list)
         }
     }
 
     fun progressOf(item: Item): Long? {
         val p = if (item.srcId.isBlank() || item.srcId == activeSrc) progress.firstOrNull { x -> x.item.key == item.key }
-        else Store.progressFor(item.srcId).firstOrNull { x -> x.item.key == item.key }
+        else libraryRepository.load(item.srcId).progress.firstOrNull { x -> x.item.key == item.key }
         return p?.pos?.takeIf { it > 0 }
     }
 
@@ -1369,15 +1355,18 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
         if (item.srcId.isBlank()) return
         if (item.srcId == activeSrc) {
             progress.removeAll { p -> p.item.key == item.key }
-            Store.saveProgressFor(activeSrc, progress)
+            libraryRepository.saveProgress(activeSrc, progress)
         } else {
-            Store.saveProgressFor(item.srcId, Store.progressFor(item.srcId).filterNot { p -> p.item.key == item.key })
+            libraryRepository.saveProgress(
+                item.srcId,
+                libraryRepository.load(item.srcId).progress.filterNot { p -> p.item.key == item.key }
+            )
         }
     }
 
     fun clearProgress() {
         progress.clear()
-        Store.saveProgressFor(activeSrc, progress)
+        libraryRepository.saveProgress(activeSrc, progress)
     }
 
     // ---------- most viewed ----------
@@ -1386,7 +1375,7 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
         if (item.kind != "live") return
         val i = viewed.indexOfFirst { v -> v.item.key == item.key }
         if (i >= 0) viewed[i] = viewed[i].copy(count = viewed[i].count + 1) else viewed.add(Viewed(item, 1))
-        Store.saveViewsFor(activeSrc, viewed)
+        libraryRepository.saveViews(activeSrc, viewed)
     }
 
     fun mostViewed(): List<Viewed> = viewed.sortedByDescending { v -> v.count }.take(12)
@@ -1397,8 +1386,7 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
     private val dlPaused: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     private fun dlDir(): File {
-        val app = getApplication<Application>()
-        return (app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: File(app.filesDir, "movies")).apply { mkdirs() }
+        return downloadsRepository.directory()
     }
 
     /** After a restart nothing is running: unfinished downloads show as paused and continue from the saved part. */
@@ -1425,7 +1413,7 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
         // A "ready" record whose file was deleted externally must be downloadable again.
         if (current != null && current.done && !File(current.path).exists()) {
             downloads.removeAll { x -> x.item.key == key }
-            Store.saveDownloads(downloads)
+            downloadsRepository.save(downloads)
             dlInfo.remove(key)
             current = null
         }
@@ -1443,7 +1431,7 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
                 val file = File(dlDir(), downloadFileName(item))
                 val nd = Download(item, System.currentTimeMillis(), file.absolutePath)
                 downloads.add(0, nd)
-                Store.saveDownloads(downloads)
+                downloadsRepository.save(downloads)
                 startDownload(nd)
                 message = text(R.string.message_download_started)
             }
@@ -1622,7 +1610,7 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
             val i = downloads.indexOfFirst { x -> x.item.key == key }
             if (i >= 0) {
                 downloads[i] = downloads[i].copy(total = size, done = true)
-                Store.saveDownloads(downloads)
+                downloadsRepository.save(downloads)
             }
             dlInfo[key] = DlInfo("Ready offline", 100, size, size, true, false)
         }
@@ -1656,77 +1644,74 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
         }
         downloads.removeAll { x -> x.item.key == key }
         dlInfo.remove(key)
-        Store.saveDownloads(downloads)
+        downloadsRepository.save(downloads)
     }
 
     // ---------- settings ----------
     fun changeSort(v: String) {
         sort = v
-        Store.putString("sort", v)
+        settingsRepository.setSort(v)
     }
 
     /** [v] is either a new clear 4-digit PIN (or empty to remove it) or an already stored hash (restore). */
     fun changePin(v: String) {
-        pin = if (v.isEmpty() || Pin.isHashed(v)) v else Pin.hash(v)
+        pin = parentalControl.changePin(v)
         unlocked = false
-        pinFails = 0
-        Store.putString("pin", pin)
-        Store.putString("pinFails", "0")
     }
 
     fun setResume(v: Boolean) {
         resumeOn = v
-        Store.putBool("resume", v)
+        settingsRepository.setResume(v)
     }
 
     fun changeCastOn(v: Boolean) {
         castOn = v
-        Store.putBool("castOn", v)
+        settingsRepository.setCastOn(v)
         message = text(if (v) R.string.message_tv_playing_enabled else R.string.message_tv_playing_disabled)
     }
 
     fun clearFavs() {
         favs.clear()
-        Store.saveFavsFor(activeSrc, favs)
+        libraryRepository.saveFavorites(activeSrc, favs)
     }
 
     fun changeAutoNext(v: Boolean) {
         autoNext = v
-        Store.putBool("autoNext", v)
+        settingsRepository.setAutoNext(v)
     }
 
     fun changeKeepOn(v: Boolean) {
         keepOn = v
-        Store.putBool("keepOn", v)
+        settingsRepository.setKeepOn(v)
     }
 
     fun changeGridSize(i: Int) {
         gridSize = i.coerceIn(0, 2)
-        Store.putString("grid", gridSize.toString())
+        settingsRepository.setGridSize(gridSize)
     }
 
     fun changeBackgroundDimming(percent: Int) {
         val clamped = percent.coerceIn(0, 80)
         backgroundDimming = clamped
-        Store.putString("backgroundDimming", clamped.toString())
+        settingsRepository.setBackgroundDimming(clamped)
     }
 
     fun changeInsecureTls(v: Boolean) {
         insecureTls = v
         Net.allowInsecureTls = v
-        Store.putBool("insecureTls", v)
+        settingsRepository.setInsecureTls(v)
         message = text(if (v) R.string.message_certificates_accepted else R.string.message_certificates_checked)
     }
 
     fun changeWifiOnly(v: Boolean) {
         wifiOnly = v
-        Store.putBool("wifiOnly", v)
+        settingsRepository.setWifiOnly(v)
         message = text(if (v) R.string.message_wifi_downloads else R.string.message_mobile_downloads)
     }
 
     fun changeSpeed(v: Float) {
         speed = v.coerceIn(0.5f, 2f)
-        Store.putString("speed", speed.toString())
+        settingsRepository.setSpeed(speed)
         try {
             if (playerKind != "live") exo?.setPlaybackSpeed(speed)
         } catch (_: Exception) {
@@ -1758,11 +1743,13 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
         val progArr = JSONArray()
         val viewArr = JSONArray()
         for (s in sources) {
-            Store.favsFor(s.id).forEach { favArr.put(it.toJson()) }
-            Store.progressFor(s.id).forEach {
+            libraryRepository.load(s.id).favorites.forEach { favArr.put(it.toJson()) }
+            libraryRepository.load(s.id).progress.forEach {
                 progArr.put(JSONObject().put("item", it.item.toJson()).put("pos", it.pos).put("dur", it.dur).put("ts", it.ts))
             }
-            Store.viewsFor(s.id).forEach { v -> viewArr.put(JSONObject().put("item", v.item.toJson()).put("count", v.count)) }
+            libraryRepository.load(s.id).viewed.forEach { v ->
+                viewArr.put(JSONObject().put("item", v.item.toJson()).put("count", v.count))
+            }
         }
         root.put("favorites", favArr)
         root.put("progress", progArr)
@@ -1878,9 +1865,9 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
             viewMap.getOrPut(it.srcId) { mutableListOf() }.add(Viewed(it, o.optInt("count", 1)))
         }
         for (s in restored) {
-            Store.saveFavsFor(s.id, favMap[s.id].orEmpty())
-            Store.saveProgressFor(s.id, progMap[s.id].orEmpty())
-            Store.saveViewsFor(s.id, viewMap[s.id].orEmpty())
+            libraryRepository.saveFavorites(s.id, favMap[s.id].orEmpty())
+            libraryRepository.saveProgress(s.id, progMap[s.id].orEmpty())
+            libraryRepository.saveViews(s.id, viewMap[s.id].orEmpty())
         }
         // Optional for backward compatibility with backups created before playlist customization.
         root.optJSONObject("playlistCustomization")?.let {
@@ -1972,15 +1959,8 @@ class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
         }
         dlCalls.values.forEach { runCatching { it.cancel() } }
         dlJobs.values.forEach { it.cancel() }
-        PlaybackService.session = null
-        runCatching { mediaSession?.release() }
-        mediaSession = null
-        try {
-            exo?.release()
-        } catch (_: Exception) {
-        }
+        playerController.release(exo)
         exo = null
-        PlaybackService.stop(getApplication())
         DownloadService.sync(getApplication(), 0)
         super.onCleared()
     }

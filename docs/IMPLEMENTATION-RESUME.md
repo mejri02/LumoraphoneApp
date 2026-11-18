@@ -3,9 +3,9 @@
 ## Current state
 
 - Repository: `/root/me/repo`, branch: `improvements`.
-- Current work: Phase 7b, Hilt integration around the existing process-wide services.
-- Latest pushed commit: `feb2f73` (`Fix Phase 7a navigation compile errors`).
-- Latest CI run: [44369103994](https://github.com/mejri02/LumoraphoneApp/actions/runs/44369103994), green; `assembleDebug` and `testDebugUnitTest` passed.
+- Current work: Phase 7c, repository/controller boundaries around the existing AppVM.
+- Latest pushed commit: `33bb4d9` (`Fix Hilt Kotlin 2.4 metadata compatibility`).
+- Latest CI run: [44373838544](https://github.com/mejri02/LumoraphoneApp/actions/runs/44373838544), green; `assembleDebug` and `testDebugUnitTest` passed.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -33,7 +33,7 @@
 - Reviewed current screens and callbacks in `MainActivity`, `AppVM`, catalog/home/category UI, Detail, Downloads, Settings and source editor.
 - Confirmed `navigation-compose:2.9.7` and the Kotlin serialization plugin are already configured.
 
-## Current sub-step: Phase 7b
+## Completed sub-step: Phase 7b
 
 ### Done locally, pending CI
 
@@ -44,13 +44,30 @@
 - Annotated `AppVM` with `@HiltViewModel` without changing its constructor signature or behavior.
 - CI found Hilt 2.58's bundled metadata reader stopped at Kotlin metadata 2.3; added the official Kotlin 2.4 metadata KSP override (`kotlin-metadata-jvm:2.4.0`).
 
+## Current sub-step: Phase 7c
+
+### Done locally, pending CI
+
+- Added injectable `SettingsRepository`, `SourcesRepository`, `CatalogRepository`, `LibraryRepository`, `DownloadsRepository`, `PlayerController`, and `ParentalControl` boundaries.
+- Added legacy adapters so the existing SharedPreferences, TSV cache, Media3 service, download, TV-link, PIN, backup, and protocol behavior keep using their current formats and implementations.
+- AppVM now composes the repositories for settings, PIN, source selection, catalog cache identity/staleness, library persistence, download persistence, and Media3 session/service hookup.
+- Added `AppUiState` as a StateFlow seam combining repository state while retaining the existing compatibility properties used by current Compose screens.
+- Added JVM tests using Turbine, MockK, and coroutines-test for the new repository/controller contracts.
+- Fixed the Detekt 2.0 CLI input separator and removed the obsolete Detekt 1.x `build.maxIssues` config key; local Detekt and main-source ktlint checks pass.
+
+### Half done
+
+- The large network/player/download algorithms still live in AppVM and are called through the new boundaries. They must be moved into the corresponding classes in the next 7c pass without changing public UI behavior.
+- Existing test-source ktlint findings remain covered by the non-blocking static-analysis job and are not part of the normal build gate.
+
 ### Next
 
-- Review Phase 7b, run `git diff --check`, then commit and push once to `improvements`.
-- Wait for CI and inspect any failure before beginning Phase 7c.
+- Review the Phase 7c boundary diff, commit and push once to `improvements`, then wait for the normal CI build.
+- If green, continue extracting the catalog/network and download logic from AppVM before starting Phase 7d.
 
 ## Local verification limitation
 
 - Use only `ANDROID_HOME=/root/android-sdk` and `ANDROID_SDK_ROOT=/root/android-sdk`.
 - Local `ANDROID_HOME=/root/android-sdk ANDROID_SDK_ROOT=/root/android-sdk ./gradlew :app:kspDebugKotlin` was attempted for Phase 7b. It also stopped at `:app:processDebugResources`: the SDK's AAPT2 binary is x86-64 and cannot start on this `aarch64` host; no local compile or unit-test pass is claimed.
 - Do not claim a local Android build/test pass unless a new attempt actually succeeds.
+- Local verification for the current 7c changes: Android unit tests could not run because AAPT2 in `/root/android-sdk` is x86-64 while this host is AArch64. Local Detekt and main/test-source ktlint tasks were run; Detekt and main-source ktlint passed, while the existing test-source ktlint task reports pre-existing style findings.
