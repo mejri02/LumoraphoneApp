@@ -2,11 +2,14 @@ package com.lumora.player
 
 import android.app.Application
 import android.content.Context
+import coil3.ComponentRegistry
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import okio.Path.Companion.toOkioPath
 import timber.log.Timber
 
 class LumoraApp : Application(), SingletonImageLoader.Factory {
@@ -25,12 +28,14 @@ class LumoraApp : Application(), SingletonImageLoader.Factory {
             }
             .diskCache {
                 DiskCache.Builder()
-                    .directory(context.cacheDir.resolve("image_cache"))
+                    .directory(context.cacheDir.resolve("image_cache").toOkioPath())
                     .maxSizeBytes(256L * 1024 * 1024)
                     .build()
             }
-            .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { Net.client }))
-            }
+            .components(
+                ComponentRegistry.Builder()
+                    .add(OkHttpNetworkFetcherFactory(callFactory = { Net.client }))
+                    .build()
+            )
             .build()
 }

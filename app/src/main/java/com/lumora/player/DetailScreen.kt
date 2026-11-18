@@ -44,7 +44,7 @@ import coil3.compose.AsyncImage
 @Composable
 fun DetailScreen(vm: AppVM, item: Item) {
     val act = LocalContext.current as Activity
-    val adaptiveInfo = androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2()
+    val adaptiveInfo = androidx.compose.material3.adaptive.currentWindowAdaptiveInfo()
     val expandedWindow = adaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(
         androidx.window.core.layout.WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND
     )

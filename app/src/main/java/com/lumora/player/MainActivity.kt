@@ -276,7 +276,7 @@ fun TopTabs(selected: Int, items: List<Triple<String, ImageVector, Int>>, onSele
                         else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
                     )
                     .clickable { onSelect(i) }
-                    .semantics { selected = on; role = Role.Tab }
+                    .semantics { this.selected = on; role = Role.Tab }
                     .padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
             ) {
@@ -311,7 +311,7 @@ fun Root(vm: AppVM) {
     @Suppress("UNUSED_VARIABLE") val ver = TvLink.version.intValue
 
     val layout = LocalThemeSpec.current?.layout ?: UiLayout.CLASSIC
-    val adaptiveWindow = androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2()
+    val adaptiveWindow = androidx.compose.material3.adaptive.currentWindowAdaptiveInfo()
     val context = LocalContext.current
     val isTelevision = remember(context) {
         val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager
@@ -451,6 +451,7 @@ fun ItemActions(vm: AppVM, item: Item) {
 
 @Composable
 fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
+    val context = LocalContext.current
     var pinDialog by remember { mutableStateOf(false) }
     var exportAsk by remember { mutableStateOf(false) }
     var sourcesOpen by rememberSaveable { mutableStateOf(false) }
@@ -541,11 +542,11 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(
                             listOf(
-                                0 to stringResource(R.string.common_manual),
-                                3 to stringResource(R.string.common_hours, 3),
-                                6 to stringResource(R.string.common_hours, 6),
-                                12 to stringResource(R.string.common_hours, 12),
-                                24 to stringResource(R.string.common_hours, 24)
+                                0 to context.getString(R.string.common_manual),
+                                3 to context.getString(R.string.common_hours, 3),
+                                6 to context.getString(R.string.common_hours, 6),
+                                12 to context.getString(R.string.common_hours, 12),
+                                24 to context.getString(R.string.common_hours, 24)
                             )
                         ) { (h, label) ->
                             FilterChip(vm.refreshHours == h, { vm.changeRefresh(h) }, { Text(label) })
@@ -556,7 +557,7 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
             if (listsOpen) item { ActionRow(stringResource(R.string.settings_update_lists), "Download channels, movies and series again") { vm.refreshAll() } }
             if (listsOpen) item {
                 ActionRow(stringResource(R.string.settings_clear_lists), "Frees space. Lists are downloaded again when needed") {
-                    pending = ConfirmReq(stringResource(R.string.settings_clear_lists_confirm), "Channels, movies and series are downloaded again when you open them.", "Clear") { vm.clearCache() }
+                    pending = ConfirmReq(context.getString(R.string.settings_clear_lists_confirm), "Channels, movies and series are downloaded again when you open them.", "Clear") { vm.clearCache() }
                 }
             }
             item {
@@ -576,9 +577,9 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(
                             listOf(
-                                0 to stringResource(R.string.settings_compact),
-                                1 to stringResource(R.string.settings_normal),
-                                2 to stringResource(R.string.settings_large)
+                                0 to context.getString(R.string.settings_compact),
+                                1 to context.getString(R.string.settings_normal),
+                                2 to context.getString(R.string.settings_large)
                             )
                         ) { (size, label) ->
                             FilterChip(vm.gridSize == size, { vm.changeGridSize(size) }, { Text(label) })
@@ -604,9 +605,9 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(
                             listOf(
-                                "fit" to stringResource(R.string.settings_fit),
-                                "zoom" to stringResource(R.string.settings_zoom),
-                                "fill" to stringResource(R.string.settings_stretch)
+                                "fit" to context.getString(R.string.settings_fit),
+                                "zoom" to context.getString(R.string.settings_zoom),
+                                "fill" to context.getString(R.string.settings_stretch)
                             )
                         ) { (mode, label) ->
                             FilterChip(vm.aspectMode == mode, { vm.changeAspect(mode) }, { Text(label) })
@@ -740,12 +741,12 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
             item { SettingHeader(stringResource(R.string.settings_data_backup)) }
             item {
                 ActionRow(stringResource(R.string.settings_clear_continue), "Removes saved progress") {
-                    pending = ConfirmReq(stringResource(R.string.settings_clear_continue_confirm), "Saved positions for this account will be removed.", "Clear") { vm.clearProgress() }
+                    pending = ConfirmReq(context.getString(R.string.settings_clear_continue_confirm), "Saved positions for this account will be removed.", "Clear") { vm.clearProgress() }
                 }
             }
             item {
                 ActionRow(stringResource(R.string.settings_clear_favorites), "Removes all favorites") {
-                    pending = ConfirmReq(stringResource(R.string.settings_clear_favorites_confirm), "All favorites of this account will be removed.", "Clear") { vm.clearFavs() }
+                    pending = ConfirmReq(context.getString(R.string.settings_clear_favorites_confirm), "All favorites of this account will be removed.", "Clear") { vm.clearFavs() }
                 }
             }
             item { ActionRow(stringResource(R.string.home_clear_search), "Forgets your recent searches") { vm.clearRecentSearches() } }
@@ -753,7 +754,7 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
             item { ActionRow(stringResource(R.string.settings_export_backup), "Save sources, favorites, progress and settings (password optional)") { exportAsk = true } }
             item {
                 ActionRow(stringResource(R.string.settings_restore_backup), "Replace this phone's Lumora data with a backup file") {
-                    pending = ConfirmReq(stringResource(R.string.settings_restore_backup_confirm), "Your current sources, favorites, progress and settings will be replaced by the backup file.", "Choose file") {
+                    pending = ConfirmReq(context.getString(R.string.settings_restore_backup_confirm), "Your current sources, favorites, progress and settings will be replaced by the backup file.", "Choose file") {
                         importPicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
                     }
                 }
@@ -872,7 +873,7 @@ fun ThemeThumb(spec: ThemeSpec, selected: Boolean, onClick: () -> Unit) {
     Column(
         Modifier.width(84.dp).heightIn(min = 48.dp).clickable { onClick() }
             .tvFocusRing(RoundedCornerShape(12.dp))
-            .semantics { selected = selected; role = Role.RadioButton; contentDescription = spec.name },
+            .semantics { this.selected = selected; role = Role.RadioButton; contentDescription = spec.name },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
