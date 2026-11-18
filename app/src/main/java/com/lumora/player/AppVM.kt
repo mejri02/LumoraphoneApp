@@ -247,24 +247,21 @@ class AppVM @Inject constructor(
 
     // ---------- sleep timer: pauses playback after the chosen number of minutes ----------
     var sleepAt by mutableStateOf(0L)
-    private var sleepJob: Job? = null
 
     fun setSleepTimer(minutes: Int) {
-        sleepJob?.cancel()
         if (minutes <= 0) {
+            playerController.cancelSleepTimer()
             sleepAt = 0L
             message = text(R.string.message_sleep_timer_off)
             return
         }
-        sleepAt = System.currentTimeMillis() + minutes * 60_000L
-        message = text(R.string.message_sleep_timer_set, minutes)
-        sleepJob = viewModelScope.launch {
-            delay(minutes * 60_000L)
+        sleepAt = playerController.setSleepTimer(minutes) {
             sleepAt = 0L
             saveCurrentProgress()
             exo?.pause()
             message = text(R.string.message_sleep_timer_ended)
         }
+        message = text(R.string.message_sleep_timer_set, minutes)
     }
 
     // ---------- player state: lives here so playback keeps going when minimized or in picture-in-picture ----------
@@ -425,7 +422,7 @@ class AppVM @Inject constructor(
     fun selectSource(id: String) {
         cancelDetailRequest()
         // A stream from the previous account must not keep playing with no screen to control it.
-        sleepJob?.cancel()
+        playerController.cancelSleepTimer()
         sleepAt = 0L
         releasePlayer()
         playing = null
@@ -1211,7 +1208,7 @@ class AppVM @Inject constructor(
     }
 
     fun closeDetail() {
-        sleepJob?.cancel()
+        playerController.cancelSleepTimer()
         sleepAt = 0L
         releasePlayer()
         playing = null
@@ -1758,7 +1755,7 @@ class AppVM @Inject constructor(
         } catch (_: Exception) {
         }
         downloadsRepository.cancelAll()
-        playerController.release(exo)
+        playerController.shutdown(exo)
         exo = null
         DownloadService.sync(getApplication(), 0)
         super.onCleared()

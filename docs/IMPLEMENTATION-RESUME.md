@@ -4,8 +4,8 @@
 
 - Repository: `/root/me/repo`, branch: `improvements`.
 - Current work: Phase 7c, repository/controller boundaries around the existing AppVM.
-- Latest pushed commit: `33bb4d9` (`Fix Hilt Kotlin 2.4 metadata compatibility`).
-- Latest CI run: [44373838544](https://github.com/mejri02/LumoraphoneApp/actions/runs/44373838544), green; `assembleDebug` and `testDebugUnitTest` passed.
+- Latest pushed commit: `406b600` (`Move catalog and download work into repositories`).
+- Latest CI run: [44387232784](https://github.com/mejri02/LumoraphoneApp/actions/runs/44387232784), green; `assembleDebug` and `testDebugUnitTest` passed.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -54,21 +54,22 @@
 - Added `AppUiState` as a StateFlow seam combining repository state while retaining the existing compatibility properties used by current Compose screens.
 - Added JVM tests using Turbine, MockK, and coroutines-test for the new repository/controller contracts.
 - Moved the resumable download engine, Wi-Fi policy, progress state, retry logic, file cleanup, and Media3 live reconnect helpers out of AppVM.
+- Moved sleep-timer scheduling and cancellation into `PlayerController`; AppVM retains the compatibility facade and existing user messages/state.
 - Fixed the Detekt 2.0 CLI input separator and removed the obsolete Detekt 1.x `build.maxIssues` config key; local Detekt and main-source ktlint checks pass.
 
 ### Half done
 
-- The detailed player construction, playback error policy, and sleep timer still live in AppVM; only the Media3 session/service hookup and live reconnect primitive have moved.
+- The detailed player construction and playback error policy still live in AppVM; the sleep timer, Media3 session/service hookup, and live reconnect primitive have moved.
 - Existing test-source ktlint findings remain covered by the non-blocking static-analysis job and are not part of the normal build gate.
 
 ### Next
 
 - Review the Phase 7c boundary diff, commit and push once to `improvements`, then wait for the normal CI build.
-- If green, continue extracting the catalog/network and download logic from AppVM before starting Phase 7d.
+- If green, continue extracting detailed player construction and playback error policy from AppVM before starting Phase 7d.
 
 ## Local verification limitation
 
 - Use only `ANDROID_HOME=/root/android-sdk` and `ANDROID_SDK_ROOT=/root/android-sdk`.
 - Local `ANDROID_HOME=/root/android-sdk ANDROID_SDK_ROOT=/root/android-sdk ./gradlew :app:kspDebugKotlin` was attempted for Phase 7b. It also stopped at `:app:processDebugResources`: the SDK's AAPT2 binary is x86-64 and cannot start on this `aarch64` host; no local compile or unit-test pass is claimed.
 - Do not claim a local Android build/test pass unless a new attempt actually succeeds.
-- Local verification for the current 7c changes: Android unit tests could not run because AAPT2 in `/root/android-sdk` is x86-64 while this host is AArch64. Local Detekt and main/test-source ktlint tasks were run; Detekt and main-source ktlint passed, while the existing test-source ktlint task reports pre-existing style findings.
+- Local verification for the current 7c changes: Android unit tests could not run because AAPT2 in `/root/android-sdk` is x86-64 while this host is AArch64. `:app:detekt` and `:app:runKtlintCheckOverMainSourceSet` were rerun successfully; the existing test-source ktlint task reports pre-existing style findings.

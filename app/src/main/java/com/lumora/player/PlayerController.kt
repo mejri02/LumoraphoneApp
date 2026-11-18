@@ -6,9 +6,16 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -29,6 +36,8 @@ class PlayerController @Inject constructor(
     private val context: Context
 ) {
     private var mediaSession: MediaSession? = null
+    private val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var sleepJob: Job? = null
     private val _state = MutableStateFlow(PlayerControllerState())
     val state: StateFlow<PlayerControllerState> = _state.asStateFlow()
 
@@ -59,6 +68,28 @@ class PlayerController @Inject constructor(
         player.seekToDefaultPosition()
         player.prepare()
         player.playWhenReady = true
+    }
+
+    fun setSleepTimer(minutes: Int, onFinished: () -> Unit): Long {
+        sleepJob?.cancel()
+        if (minutes <= 0) return 0L
+        val deadline = System.currentTimeMillis() + minutes * 60_000L
+        sleepJob = controllerScope.launch {
+            delay(minutes * 60_000L)
+            onFinished()
+        }
+        return deadline
+    }
+
+    fun cancelSleepTimer() {
+        sleepJob?.cancel()
+        sleepJob = null
+    }
+
+    fun shutdown(player: ExoPlayer? = null) {
+        cancelSleepTimer()
+        controllerScope.cancel()
+        release(player)
     }
 
     private fun releaseSession() {
