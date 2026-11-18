@@ -50,14 +50,15 @@
 
 - Added injectable `SettingsRepository`, `SourcesRepository`, `CatalogRepository`, `LibraryRepository`, `DownloadsRepository`, `PlayerController`, and `ParentalControl` boundaries.
 - Added legacy adapters so the existing SharedPreferences, TSV cache, Media3 service, download, TV-link, PIN, backup, and protocol behavior keep using their current formats and implementations.
-- AppVM now composes the repositories for settings, PIN, source selection, catalog cache identity/staleness, library persistence, download persistence, and Media3 session/service hookup.
+- AppVM now composes the repositories for settings, PIN, source selection, catalog cache identity/staleness/network fetches, library persistence, download persistence/transfer jobs, and Media3 session/service hookup.
 - Added `AppUiState` as a StateFlow seam combining repository state while retaining the existing compatibility properties used by current Compose screens.
 - Added JVM tests using Turbine, MockK, and coroutines-test for the new repository/controller contracts.
+- Moved the resumable download engine, Wi-Fi policy, progress state, retry logic, file cleanup, and Media3 live reconnect helpers out of AppVM.
 - Fixed the Detekt 2.0 CLI input separator and removed the obsolete Detekt 1.x `build.maxIssues` config key; local Detekt and main-source ktlint checks pass.
 
 ### Half done
 
-- The large network/player/download algorithms still live in AppVM and are called through the new boundaries. They must be moved into the corresponding classes in the next 7c pass without changing public UI behavior.
+- The detailed player construction, playback error policy, and sleep timer still live in AppVM; only the Media3 session/service hookup and live reconnect primitive have moved.
 - Existing test-source ktlint findings remain covered by the non-blocking static-analysis job and are not part of the normal build gate.
 
 ### Next

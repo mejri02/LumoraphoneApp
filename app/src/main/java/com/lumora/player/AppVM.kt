@@ -5,8 +5,6 @@ package com.lumora.player
 import android.app.Application
 import android.content.Context
 import androidx.annotation.StringRes
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -35,26 +33,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.Call
-import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.coroutines.coroutineContext
 import javax.inject.Inject
 
 data class PlayReq(val url: String, val title: String, val kind: String, val item: Item?, val src: Source?)
-
-data class DlInfo(val status: String, val percent: Int, val done: Long, val total: Long, val ready: Boolean, val failed: Boolean, val paused: Boolean = false)
 
 val ADULT = Regex("xxx|adult|\\+18|18\\+|للكبار", RegexOption.IGNORE_CASE)
 
@@ -357,7 +348,7 @@ class AppVM @Inject constructor(
     fun favoriteItems(): List<Item> {
         @Suppress("UNUSED_VARIABLE") val refresh = customizationVersion
         val list = if (playlistEditorOn && mergeFavoritesOn) {
-            sources.flatMap { libraryRepository.load(it.id).favorites }
+            sources.flatMap { libraryRepository.favorites(it.id) }
         } else {
             favs.toList()
         }
@@ -600,30 +591,13 @@ class AppVM @Inject constructor(
                     }
                 }
                 if (force || !catalog.containsKey(kind) || stale(s, kind)) {
-                    if (s.type == "xtream" || s.type == "stalker") {
-                        val list = if (s.type == "xtream") Xtream.catalog(s, kind) else Stalker.catalog(s, kind)
+                    val network = catalogRepository.fetch(s, kind)
+                    network.items.forEach { (fetchedKind, list) ->
+                        catalogRepository.write(s, fetchedKind, list)
                         if (src()?.let(catalogRepository::cacheKey) == catalogRepository.cacheKey(s)) {
-                            catalog[kind] = list
-                            updatedAt[kind] = System.currentTimeMillis()
-                            catalogErrors.remove(kind)
-                        }
-                        catalogRepository.write(s, kind, list)
-                    } else {
-                        val r = Net.stream(s.url.trim(), 300) { rd ->
-                            M3u.parse(rd.buffered().lineSequence(), s.id)
-                        }
-                        catalogRepository.write(s, "live", r.first)
-                        catalogRepository.write(s, "vod", r.second)
-                        catalogRepository.write(s, "series", emptyList())
-                        if (src()?.let(catalogRepository::cacheKey) == catalogRepository.cacheKey(s)) {
-                            catalog["live"] = r.first
-                            catalog["vod"] = r.second
-                            catalog["series"] = emptyList()
-                            catalogErrors.remove("live")
-                            catalogErrors.remove("vod")
-                            catalogErrors.remove("series")
-                            val now = System.currentTimeMillis()
-                            updatedAt["live"] = now; updatedAt["vod"] = now; updatedAt["series"] = now
+                            catalog[fetchedKind] = list
+                            catalogErrors.remove(fetchedKind)
+                            updatedAt[fetchedKind] = System.currentTimeMillis()
                         }
                     }
                 }
@@ -671,14 +645,14 @@ class AppVM @Inject constructor(
     // ---------- favorites ----------
     fun isFav(it: Item): Boolean =
         if (it.srcId.isBlank() || it.srcId == activeSrc) favs.any { f -> f.key == it.key }
-        else libraryRepository.load(it.srcId).favorites.any { f -> f.key == it.key }
+        else libraryRepository.favorites(it.srcId).any { f -> f.key == it.key }
 
     fun toggleFav(it: Item) {
         if (it.srcId.isBlank()) return
         if (it.srcId != activeSrc) {
             // Offline files opened from Downloads keep the account id they were downloaded from.
             if (srcOf(it.srcId) == null) return
-            val list = libraryRepository.load(it.srcId).favorites.toMutableList()
+            val list = libraryRepository.favorites(it.srcId).toMutableList()
             val i = list.indexOfFirst { f -> f.key == it.key }
             if (i >= 0) list.removeAt(i) else list.add(0, it)
             libraryRepository.saveFavorites(it.srcId, list)
@@ -969,7 +943,7 @@ class AppVM @Inject constructor(
                     }
                     // A short network glitch: reconnect quietly first. Switching stream format on every
                     // blip would restart the match for the viewer.
-                    if (playerRetries < 2 && isTransientError(error)) {
+                    if (playerRetries < 2 && playerController.isTransientError(error)) {
                         handlePlaybackFailure(error, p)
                         return
                     }
@@ -1091,7 +1065,7 @@ class AppVM @Inject constructor(
                                     delay((1000L * liveAutoRetryCount).coerceAtMost(5000L))
                                     if (exo === p && playing?.url == req.url && p.playWhenReady) {
                                         try {
-                                            reconnectLive(p)
+                                            playerController.reconnectLive(p)
                                             lastPosition = -1L
                                             unchangedSince = System.currentTimeMillis()
                                         } catch (_: Exception) {
@@ -1114,25 +1088,10 @@ class AppVM @Inject constructor(
         }
     }
 
-    private fun isTransientError(error: PlaybackException): Boolean = when (error.errorCode) {
-        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
-        PlaybackException.ERROR_CODE_TIMEOUT -> true
-        else -> false
-    }
-
     /**
      * Real reconnect for a stalled live stream. ExoPlayer ignores prepare() unless the player is
      * IDLE, so the old watchdog calls did nothing: stop first, then start again at the live edge.
      */
-    private fun reconnectLive(p: ExoPlayer) {
-        p.stop()
-        p.seekToDefaultPosition()
-        p.prepare()
-        p.playWhenReady = true
-    }
-
     private fun handlePlaybackFailure(error: PlaybackException, p: ExoPlayer) {
         if (exo !== p) return
         // Keep retries asynchronous so the UI thread stays responsive. While retries remain the
@@ -1206,7 +1165,7 @@ class AppVM @Inject constructor(
                 p.seekToDefaultPosition()
                 p.play()
             } else {
-                reconnectLive(p)
+                playerController.reconnectLive(p)
             }
             livePausedAt = 0L
             return
@@ -1336,7 +1295,7 @@ class AppVM @Inject constructor(
             libraryRepository.saveProgress(activeSrc, progress)
         } else {
             // Offline plays carry the id of the account they came from; remember them there.
-            val list = libraryRepository.load(item.srcId).progress.toMutableList()
+            val list = libraryRepository.progress(item.srcId).toMutableList()
             list.removeAll { p -> p.item.key == item.key }
             if (!finished) list.add(0, entry)
             libraryRepository.saveProgress(item.srcId, list)
@@ -1345,7 +1304,7 @@ class AppVM @Inject constructor(
 
     fun progressOf(item: Item): Long? {
         val p = if (item.srcId.isBlank() || item.srcId == activeSrc) progress.firstOrNull { x -> x.item.key == item.key }
-        else libraryRepository.load(item.srcId).progress.firstOrNull { x -> x.item.key == item.key }
+        else libraryRepository.progress(item.srcId).firstOrNull { x -> x.item.key == item.key }
         return p?.pos?.takeIf { it > 0 }
     }
 
@@ -1359,7 +1318,7 @@ class AppVM @Inject constructor(
         } else {
             libraryRepository.saveProgress(
                 item.srcId,
-                libraryRepository.load(item.srcId).progress.filterNot { p -> p.item.key == item.key }
+                libraryRepository.progress(item.srcId).filterNot { p -> p.item.key == item.key }
             )
         }
     }
@@ -1380,18 +1339,13 @@ class AppVM @Inject constructor(
 
     fun mostViewed(): List<Viewed> = viewed.sortedByDescending { v -> v.count }.take(12)
 
-    // ---------- offline downloads: own resumable downloader (tap to pause, tap again to resume) ----------
-    private val dlJobs = ConcurrentHashMap<String, Job>()
-    private val dlCalls = ConcurrentHashMap<String, Call>()
-    private val dlPaused: MutableSet<String> = ConcurrentHashMap.newKeySet()
-
-    private fun dlDir(): File {
-        return downloadsRepository.directory()
-    }
+    // ---------- offline downloads: compatibility facade over DownloadsRepository ----------
 
     /** After a restart nothing is running: unfinished downloads show as paused and continue from the saved part. */
     fun restoreDownloads() {
+        val before = downloads.size
         downloads.removeAll { x -> x.path.isEmpty() }
+        if (downloads.size != before) downloadsRepository.save(downloads)
         for (d in downloads) {
             val f = File(d.path)
             val size = if (f.exists()) f.length() else 0L
@@ -1424,195 +1378,35 @@ class AppVM @Inject constructor(
                     message = text(R.string.message_source_removed)
                     return
                 }
-                if (wifiOnly && !onWifi()) {
+                if (wifiOnly && !downloadsRepository.isOnWifi()) {
                     message = text(R.string.message_wifi_only)
                     return
                 }
-                val file = File(dlDir(), downloadFileName(item))
+                val file = File(downloadsRepository.directory(), downloadFileName(item))
                 val nd = Download(item, System.currentTimeMillis(), file.absolutePath)
                 downloads.add(0, nd)
                 downloadsRepository.save(downloads)
-                startDownload(nd)
+                downloadsRepository.start(nd, srcOf(item.srcId) ?: return, viewModelScope, wifiOnly)
                 message = text(R.string.message_download_started)
             }
             d.done -> message = text(R.string.message_already_downloaded)
-            dlJobs[key]?.isActive == true -> pauseDownload(d)
+            downloadsRepository.isActive(key) -> {
+                downloadsRepository.pause(d)
+                message = text(R.string.downloads_paused)
+            }
             else -> {
-                if (wifiOnly && !onWifi()) {
+                if (wifiOnly && !downloadsRepository.isOnWifi()) {
                     message = text(R.string.message_wifi_only)
                     return
                 }
-                startDownload(d)
+                val source = srcOf(d.item.srcId)
+                if (source == null) {
+                    message = text(R.string.message_source_removed)
+                    return
+                }
+                downloadsRepository.start(d, source, viewModelScope, wifiOnly)
                 message = text(R.string.message_download_resumed)
             }
-        }
-    }
-
-    /** True when the phone is on Wi-Fi/Ethernet. Unknown states are treated as allowed. */
-    private fun onWifi(): Boolean {
-        return try {
-            val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return true
-            val net = cm.activeNetwork ?: return false
-            val cap = cm.getNetworkCapabilities(net) ?: return false
-            cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-        } catch (_: Exception) {
-            true
-        }
-    }
-
-    private fun startDownload(d: Download) {
-        val key = d.item.key
-        val s = srcOf(d.item.srcId)
-        if (s == null) {
-            setDl(key, DlInfo("Source missing", 0, 0L, 0L, false, true))
-            return
-        }
-        dlPaused.remove(key)
-        dlJobs[key]?.cancel()
-        val file = File(d.path)
-        dlJobs[key] = viewModelScope.launch(Dispatchers.IO) {
-            val url = try {
-                if (s.type == "stalker") Stalker.resolve(s, d.item) else Xtream.resolve(s, d.item)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                setDl(key, DlInfo("Failed (${e.message ?: "error"}) · tap to retry", 0, 0L, d.total, false, true))
-                return@launch
-            }
-            runDownload(d, url, file)
-        }
-    }
-
-    private suspend fun runDownload(d: Download, url: String, file: File) {
-        val key = d.item.key
-        var attempt = 0
-        while (true) {
-            // Do not spend mobile data when the Wi-Fi-only setting is on; the tap resumes later.
-            if (wifiOnly && !onWifi()) {
-                val size = if (file.exists()) file.length() else 0L
-                dlPaused.add(key)
-                setDl(key, DlInfo("Waiting for Wi-Fi · tap to resume", 0, size, d.total, false, false, true))
-                return
-            }
-            try {
-                downloadOnce(d, url, file, key)
-                return
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                dlCalls.remove(key)
-                if (dlPaused.contains(key)) return
-                attempt++
-                val size = if (file.exists()) file.length() else 0L
-                // A refused/missing file or a full disk will not fix itself: stop at once instead of 8 retries.
-                if (attempt >= 8 || !isRetryableDownloadError(e)) {
-                    setDl(key, DlInfo("Failed (${e.message ?: "error"}) · tap to retry", 0, size, d.total, false, true))
-                    return
-                }
-                setDl(key, progressInfo(size, d.total).copy(status = "Connection lost, retrying ($attempt)…"))
-                delay(2000L * attempt)
-            }
-        }
-    }
-
-    private fun isRetryableDownloadError(e: Exception): Boolean {
-        val m = e.message.orEmpty()
-        if (m.startsWith("Access denied") || m == "HTTP 404" || m == "HTTP 410" || m == "HTTP 400") return false
-        if (m.contains("No space left", ignoreCase = true)) return false
-        return true
-    }
-
-    private suspend fun downloadOnce(d: Download, url: String, file: File, key: String) {
-        val have = if (file.exists()) file.length() else 0L
-        setDl(key, progressInfo(have, d.total).copy(status = "Connecting…"))
-        val target = splitStreamHeaders(url)
-        val req = Request.Builder().url(target.url).header("User-Agent", Net.UA)
-            .apply {
-                target.headers.forEach { (k, v) -> header(k, v) }
-                if (have > 0L) header("Range", "bytes=$have-")
-            }
-            .build()
-        val call = Net.client.newCall(req)
-        dlCalls[key] = call
-        call.execute().use { r ->
-            if (r.code == 416 && have > 0L) {
-                val range = r.header("Content-Range").orEmpty()
-                val match = Regex("""bytes \*/(\d+)""").find(range)
-                val serverTotal = match?.groupValues?.get(1)?.toLongOrNull()
-                if (serverTotal != null && have == serverTotal) {
-                    finishDownload(d, have)
-                    return
-                }
-                // The partial file does not match the server's file: start over from zero on the next try.
-                runCatching { file.delete() }
-                throw IOException("Restarting download")
-            }
-            if (!r.isSuccessful) throw IOException(if (r.code == 401 || r.code == 403) "Access denied" else "HTTP ${r.code}")
-            val body = r.body ?: throw IOException("Empty response")
-            val resumed = r.code == 206 && have > 0L
-            val start = if (resumed) have else 0L
-            val expected = body.contentLength()
-            val total = if (expected > 0L) expected + start else 0L
-            var done = start
-            var last = 0L
-            FileOutputStream(file, resumed).use { out ->
-                body.byteStream().use { inp ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        coroutineContext.ensureActive()
-                        val n = inp.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        done += n
-                        val now = System.currentTimeMillis()
-                        if (now - last > 500L) {
-                            last = now
-                            setDl(key, progressInfo(done, total))
-                        }
-                    }
-                }
-            }
-            if (total > 0L && done < total) throw IOException("Connection lost")
-            finishDownload(d, done)
-        }
-    }
-
-    private fun pauseDownload(d: Download) {
-        val key = d.item.key
-        dlPaused.add(key)
-        dlCalls.remove(key)?.cancel()
-        dlJobs.remove(key)?.cancel()
-        val f = File(d.path)
-        val size = if (f.exists()) f.length() else 0L
-        val total = dlInfo[key]?.total?.takeIf { it > 0L } ?: d.total
-        setDl(key, progressInfo(size, total).copy(status = "Paused · tap to resume", paused = true))
-        message = text(R.string.downloads_paused)
-    }
-
-    private fun progressInfo(done: Long, total: Long): DlInfo {
-        val pct = if (total > 0L) ((done * 100) / total).toInt().coerceIn(0, 100) else 0
-        return DlInfo(if (total > 0L) "Downloading $pct%" else "Downloading…", pct, done, total, false, false, false)
-    }
-
-    private fun setDl(key: String, info: DlInfo) {
-        viewModelScope.launch {
-            if (dlPaused.contains(key) && !info.paused) return@launch
-            if (downloads.any { x -> x.item.key == key }) dlInfo[key] = info
-        }
-    }
-
-    private fun finishDownload(d: Download, size: Long) {
-        val key = d.item.key
-        dlCalls.remove(key)
-        dlJobs.remove(key)
-        dlPaused.remove(key)
-        viewModelScope.launch {
-            val i = downloads.indexOfFirst { x -> x.item.key == key }
-            if (i >= 0) {
-                downloads[i] = downloads[i].copy(total = size, done = true)
-                downloadsRepository.save(downloads)
-            }
-            dlInfo[key] = DlInfo("Ready offline", 100, size, size, true, false)
         }
     }
 
@@ -1635,16 +1429,8 @@ class AppVM @Inject constructor(
 
     fun deleteDownload(d: Download) {
         val key = d.item.key
-        dlJobs.remove(key)?.cancel()
-        dlCalls.remove(key)?.cancel()
-        dlPaused.remove(key)
-        try {
-            File(d.path).delete()
-        } catch (_: Exception) {
-        }
-        downloads.removeAll { x -> x.item.key == key }
+        downloadsRepository.remove(key)
         dlInfo.remove(key)
-        downloadsRepository.save(downloads)
     }
 
     // ---------- settings ----------
@@ -1743,11 +1529,11 @@ class AppVM @Inject constructor(
         val progArr = JSONArray()
         val viewArr = JSONArray()
         for (s in sources) {
-            libraryRepository.load(s.id).favorites.forEach { favArr.put(it.toJson()) }
-            libraryRepository.load(s.id).progress.forEach {
+            libraryRepository.favorites(s.id).forEach { favArr.put(it.toJson()) }
+            libraryRepository.progress(s.id).forEach {
                 progArr.put(JSONObject().put("item", it.item.toJson()).put("pos", it.pos).put("dur", it.dur).put("ts", it.ts))
             }
-            libraryRepository.load(s.id).viewed.forEach { v ->
+            libraryRepository.views(s.id).forEach { v ->
                 viewArr.put(JSONObject().put("item", v.item.toJson()).put("count", v.count))
             }
         }
@@ -1939,6 +1725,20 @@ class AppVM @Inject constructor(
 
     // ---------- startup and background work ----------
     init {
+        viewModelScope.launch {
+            downloadsRepository.downloads.collect { saved ->
+                if (saved != downloads.toList()) {
+                    downloads.clear()
+                    downloads.addAll(saved)
+                }
+            }
+        }
+        viewModelScope.launch {
+            downloadsRepository.info.collect { updates ->
+                dlInfo.clear()
+                dlInfo.putAll(updates)
+            }
+        }
         restoreDownloads()
         viewModelScope.launch {
             var n = 0
@@ -1946,7 +1746,7 @@ class AppVM @Inject constructor(
                 delay(1000L)
                 n++
                 if (n % 5 == 0 && isPlaying) saveCurrentProgress()
-                DownloadService.sync(getApplication(), dlJobs.values.count { it.isActive })
+                DownloadService.sync(getApplication(), downloadsRepository.activeCount())
             }
         }
     }
@@ -1957,8 +1757,7 @@ class AppVM @Inject constructor(
             saveCurrentProgress()
         } catch (_: Exception) {
         }
-        dlCalls.values.forEach { runCatching { it.cancel() } }
-        dlJobs.values.forEach { it.cancel() }
+        downloadsRepository.cancelAll()
         playerController.release(exo)
         exo = null
         DownloadService.sync(getApplication(), 0)

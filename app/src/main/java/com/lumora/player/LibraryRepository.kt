@@ -62,6 +62,12 @@ class LibraryRepository @Inject constructor(
         return next
     }
 
+    fun favorites(sourceId: String): List<Item> = storage.favorites(sourceId)
+
+    fun progress(sourceId: String): List<Progress> = storage.progress(sourceId)
+
+    fun views(sourceId: String): List<Viewed> = storage.views(sourceId)
+
     fun saveFavorites(sourceId: String, items: List<Item>) {
         storage.saveFavorites(sourceId, items)
         if (_state.value.sourceId == sourceId) _state.value = _state.value.copy(favorites = items)

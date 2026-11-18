@@ -38,6 +38,10 @@ class LegacyCatalogStorage @Inject constructor(
 class CatalogRepository @Inject constructor(
     private val storage: CatalogStorage
 ) {
+    data class NetworkCatalog(
+        val items: Map<String, List<Item>>
+    )
+
     fun cacheKey(source: Source): String {
         val raw = "${source.type}|${source.url.trim().trimEnd('/')}|${source.user.trim()}|${source.pass}|" +
             "${source.format}|${source.mac}|${source.proxy}"
@@ -62,6 +66,32 @@ class CatalogRepository @Inject constructor(
 
     suspend fun write(source: Source, kind: String, items: List<Item>) {
         withContext(Dispatchers.IO) { storage.write(cacheKey(source), kind, items) }
+    }
+
+    /**
+     * Fetches one catalog tab, or all three tabs for an M3U source. The protocol-specific parsing
+     * remains in Xtream, Stalker, and M3u; this repository owns the catalog data boundary.
+     */
+    suspend fun fetch(source: Source, kind: String): NetworkCatalog {
+        if (source.type == "xtream" || source.type == "stalker") {
+            val list = if (source.type == "xtream") {
+                Xtream.catalog(source, kind)
+            } else {
+                Stalker.catalog(source, kind)
+            }
+            return NetworkCatalog(mapOf(kind to list))
+        }
+
+        val result = Net.stream(source.url.trim(), 300) { reader ->
+            M3u.parse(reader.buffered().lineSequence(), source.id)
+        }
+        return NetworkCatalog(
+            mapOf(
+                "live" to result.first,
+                "vod" to result.second,
+                "series" to emptyList()
+            )
+        )
     }
 
     fun clear() = storage.clear()

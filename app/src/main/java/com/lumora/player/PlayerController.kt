@@ -2,6 +2,7 @@ package com.lumora.player
 
 import android.content.Context
 import androidx.annotation.OptIn
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -43,6 +44,21 @@ class PlayerController @Inject constructor(
         releaseSession()
         player?.release()
         PlaybackService.stop(context)
+    }
+
+    fun isTransientError(error: PlaybackException): Boolean = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_TIMEOUT -> true
+        else -> false
+    }
+
+    fun reconnectLive(player: ExoPlayer) {
+        player.stop()
+        player.seekToDefaultPosition()
+        player.prepare()
+        player.playWhenReady = true
     }
 
     private fun releaseSession() {
