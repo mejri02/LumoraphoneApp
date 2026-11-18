@@ -3,9 +3,9 @@
 ## Current state
 
 - Repository: `/root/me/repo`, branch: `improvements`.
-- Current work: Phase 7a, Navigation Compose with typed serializable routes and screen separation.
-- Latest pushed commit: `2335f22` (`Fix Kotlin compile errors from modernization`).
-- Latest CI run: [44348305826](https://github.com/mejri02/LumoraphoneApp/actions/runs/44348305826), green; `assembleDebug` and `testDebugUnitTest` passed.
+- Current work: Phase 7b, Hilt integration around the existing process-wide services.
+- Latest pushed commit: `feb2f73` (`Fix Phase 7a navigation compile errors`).
+- Latest CI run: [44369103994](https://github.com/mejri02/LumoraphoneApp/actions/runs/44369103994), green; `assembleDebug` and `testDebugUnitTest` passed.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -15,12 +15,11 @@
 - Phase 1 compile fixes are included in `2335f22` and verified by the latest green CI run.
 - `legacy/` and `tv-app-source/` are archived under `archive/`.
 
-## Current sub-step: Phase 7a
+## Completed sub-step: Phase 7a
 
 ### Last CI status
 
-- Most recent run before these Phase 7a edits: [44348305826](https://github.com/mejri02/LumoraphoneApp/actions/runs/44348305826), green.
-- Phase 7a edits are not yet pushed, so they have no CI result yet.
+- Phase 7a final verification: [44369103994](https://github.com/mejri02/LumoraphoneApp/actions/runs/44369103994), green.
 
 ### Done locally, pending CI
 
@@ -34,13 +33,23 @@
 - Reviewed current screens and callbacks in `MainActivity`, `AppVM`, catalog/home/category UI, Detail, Downloads, Settings and source editor.
 - Confirmed `navigation-compose:2.9.7` and the Kotlin serialization plugin are already configured.
 
+## Current sub-step: Phase 7b
+
+### Done locally, pending CI
+
+- Added `@HiltAndroidApp` to `LumoraApp` while retaining the existing Coil singleton image loader.
+- Moved safe process initialization of `Store`, `CatalogCache`, and `TvLink` into `LumoraApp.onCreate`; the existing activity initialization remains idempotent.
+- Added `AppModule` bindings for the existing `Net` OkHttp client, `Store`, `CatalogCache`, and `TvLink` singletons.
+- Annotated `MainActivity`, `PlaybackService`, and `DownloadService` with `@AndroidEntryPoint`.
+- Annotated `AppVM` with `@HiltViewModel` without changing its constructor signature or behavior.
+
 ### Next
 
-- Finish reviewing the complete Phase 7a diff, run `git diff --check`, then commit and push once to `improvements`.
-- Wait for the resulting CI run and inspect any failure. Do not begin Phase 7b until Phase 7a is green and the user authorizes proceeding.
+- Review Phase 7b, run `git diff --check`, then commit and push once to `improvements`.
+- Wait for CI and inspect any failure before beginning Phase 7c.
 
 ## Local verification limitation
 
 - Use only `ANDROID_HOME=/root/android-sdk` and `ANDROID_SDK_ROOT=/root/android-sdk`.
-- Local `ANDROID_HOME=/root/android-sdk ANDROID_SDK_ROOT=/root/android-sdk ./gradlew assembleDebug testDebugUnitTest` was attempted again for Phase 7a. It failed at `:app:processDebugResources`: the SDK's AAPT2 binary is x86-64 and cannot start on this `aarch64` host; no local compile or unit-test pass is claimed.
+- Local `ANDROID_HOME=/root/android-sdk ANDROID_SDK_ROOT=/root/android-sdk ./gradlew :app:kspDebugKotlin` was attempted for Phase 7b. It also stopped at `:app:processDebugResources`: the SDK's AAPT2 binary is x86-64 and cannot start on this `aarch64` host; no local compile or unit-test pass is claimed.
 - Do not claim a local Android build/test pass unless a new attempt actually succeeds.

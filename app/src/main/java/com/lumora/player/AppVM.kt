@@ -30,6 +30,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,6 +48,7 @@ import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
+import javax.inject.Inject
 
 data class PlayReq(val url: String, val title: String, val kind: String, val item: Item?, val src: Source?)
 
@@ -98,7 +100,8 @@ private fun adaptiveSelector(mode: String, brokenHw: Set<String>): MediaCodecSel
         }
     }
 
-class AppVM(app: Application) : AndroidViewModel(app) {
+@HiltViewModel
+class AppVM @Inject constructor(app: Application) : AndroidViewModel(app) {
     private fun text(@StringRes id: Int, vararg args: Any): String =
         getApplication<Application>().getString(id, *args)
 
