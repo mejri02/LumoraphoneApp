@@ -230,7 +230,6 @@ class AppVM @Inject constructor(
     private var playerUrl = ""
     private var playerItem: Item? = null
     private var playerKind = ""
-    private var playerRetries = 0
     private var liveFormatFallbackUsed = false
     private var resumeAt = 0L
     private val softwareForced = mutableSetOf<String>()
@@ -807,7 +806,7 @@ class AppVM @Inject constructor(
         playerUrl = req.url
         playerItem = req.item
         playerKind = req.kind
-        playerRetries = 0
+        playerController.resetPlaybackRetries()
         resumed = false
         playerError = ""
         resumeAt = if (req.kind == "live" || !resumeOn) 0L else (req.item?.let { progressOf(it) } ?: 0L)
@@ -820,7 +819,7 @@ class AppVM @Inject constructor(
                         if (resumeAt > 0L) p.seekTo(resumeAt)
                     }
                     playerError = ""
-                    playerRetries = 0
+                    playerController.resetPlaybackRetries()
                 } else if (state == Player.STATE_ENDED && exo === p) {
                     buffering = false
                     // The episode is fully watched: clear its progress, then queue the next one.
@@ -834,7 +833,7 @@ class AppVM @Inject constructor(
                 if (v && exo === p) {
                     // A successful recovery means the next interruption gets a fresh retry budget.
                     playerController.resetLiveAutoRetryCount()
-                    playerRetries = 0
+                    playerController.resetPlaybackRetries()
                 }
             }
 
@@ -848,7 +847,7 @@ class AppVM @Inject constructor(
                     }
                     // A short network glitch: reconnect quietly first. Switching stream format on every
                     // blip would restart the match for the viewer.
-                    if (playerRetries < 2 && playerController.isTransientError(error)) {
+                    if (playerController.canQuietlyReconnect() && playerController.isTransientError(error)) {
                         handlePlaybackFailure(error, p)
                         return
                     }
@@ -953,25 +952,22 @@ class AppVM @Inject constructor(
      */
     private fun handlePlaybackFailure(error: PlaybackException, p: ExoPlayer) {
         if (exo !== p) return
-        // Keep retries asynchronous so the UI thread stays responsive. While retries remain the
-        // viewer only sees "Reconnecting"; the real reason is shown once they are used up.
-        val maxRetries = if (playerKind == "live") 5 else 3
-        if (playerRetries < maxRetries) {
-            playerRetries++
-            val attempt = playerRetries
-            val wait = (1000L * attempt).coerceAtMost(5000L)
-            playerError = text(R.string.error_playback_reconnecting, attempt, maxRetries)
-            playerController.scheduleReconnect(
-                player = p,
-                live = playerKind == "live",
-                waitMs = wait,
-                shouldContinue = { exo === p && playerError.isNotEmpty() && p.playWhenReady },
-                onFailure = { playerError = text(R.string.error_playback_reconnect_failed) }
-            )
-        } else {
-            playerError = playerController.friendlyPlaybackError(error)
-            buffering = false
-        }
+        playerController.handlePlaybackFailure(
+            error = error,
+            player = p,
+            live = playerKind == "live",
+            shouldContinue = { exo === p && playerError.isNotEmpty() && p.playWhenReady },
+            onRetry = { attempt, maxRetries ->
+                playerError = text(R.string.error_playback_reconnecting, attempt, maxRetries)
+            },
+            onReconnectFailed = {
+                playerError = text(R.string.error_playback_reconnect_failed)
+            },
+            onFinalFailure = { message ->
+                playerError = message
+                buffering = false
+            }
+        )
     }
 
     fun releasePlayer() {

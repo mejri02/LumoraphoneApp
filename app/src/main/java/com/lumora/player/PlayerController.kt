@@ -58,6 +58,7 @@ class PlayerController @Inject constructor(
     private var sleepJob: Job? = null
     private var liveWatchJob: Job? = null
     private var liveAutoRetryCount = 0
+    private var playbackRetries = 0
     private val _state = MutableStateFlow(PlayerControllerState())
     val state: StateFlow<PlayerControllerState> = _state.asStateFlow()
 
@@ -140,6 +141,39 @@ class PlayerController @Inject constructor(
         PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
         PlaybackException.ERROR_CODE_TIMEOUT -> true
         else -> false
+    }
+
+    fun resetPlaybackRetries() {
+        playbackRetries = 0
+    }
+
+    fun canQuietlyReconnect(): Boolean = playbackRetries < 2
+
+    fun handlePlaybackFailure(
+        error: PlaybackException,
+        player: ExoPlayer,
+        live: Boolean,
+        shouldContinue: () -> Boolean,
+        onRetry: (Int, Int) -> Unit,
+        onReconnectFailed: () -> Unit,
+        onFinalFailure: (String) -> Unit
+    ) {
+        val maxRetries = if (live) 5 else 3
+        if (playbackRetries < maxRetries) {
+            playbackRetries++
+            val attempt = playbackRetries
+            val wait = (1000L * attempt).coerceAtMost(5000L)
+            onRetry(attempt, maxRetries)
+            scheduleReconnect(
+                player = player,
+                live = live,
+                waitMs = wait,
+                shouldContinue = shouldContinue,
+                onFailure = onReconnectFailed
+            )
+        } else {
+            onFinalFailure(friendlyPlaybackError(error))
+        }
     }
 
     fun friendlyPlaybackError(error: PlaybackException): String {
