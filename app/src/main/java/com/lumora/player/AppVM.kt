@@ -3,7 +3,6 @@
 package com.lumora.player
 
 import android.app.Application
-import android.content.Context
 import androidx.annotation.StringRes
 import android.net.Uri
 import androidx.compose.runtime.getValue
@@ -14,19 +13,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
-import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.extractor.DefaultExtractorsFactory
-import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -59,39 +48,6 @@ fun fmtBytes(b: Long): String = when {
 }
 
 fun AppVM.locked(group: String): Boolean = pin.isNotEmpty() && !unlocked && ADULT.containsMatchIn(group)
-
-private fun friendlyPlaybackError(error: PlaybackException, context: Context): String {
-    val detail = (error.cause?.message ?: error.message ?: "").lowercase()
-    return when {
-        "timeout" in detail || "timed out" in detail -> context.getString(R.string.error_playback_timeout)
-        "404" in detail || "not found" in detail -> context.getString(R.string.error_playback_not_found)
-        "401" in detail || "403" in detail || "unauthorized" in detail || "forbidden" in detail -> context.getString(R.string.error_playback_forbidden)
-        "cleartext" in detail -> context.getString(R.string.error_playback_cleartext)
-        "resolve host" in detail || "unknownhost" in detail || "network" in detail || "connect" in detail -> context.getString(R.string.error_playback_network)
-        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
-            error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED -> context.getString(R.string.error_playback_format)
-        else -> context.getString(R.string.error_playback_generic)
-    }
-}
-
-private fun adaptiveSelector(mode: String, brokenHw: Set<String>): MediaCodecSelector =
-    object : MediaCodecSelector {
-        override fun getDecoderInfos(
-            mimeType: String,
-            requiresSecureDecoder: Boolean,
-            requiresTunnelingDecoder: Boolean
-        ): List<MediaCodecInfo> {
-            val infos = MediaCodecSelector.DEFAULT.getDecoderInfos(
-                mimeType, requiresSecureDecoder, requiresTunnelingDecoder
-            )
-            if (!mimeType.startsWith("video/")) return infos
-            return when {
-                mode == "software" || mimeType in brokenHw -> infos.sortedBy { it.hardwareAccelerated }
-                mode == "hardware" -> infos.sortedByDescending { it.hardwareAccelerated }
-                else -> infos
-            }
-        }
-    }
 
 @HiltViewModel
 class AppVM @Inject constructor(
@@ -848,54 +804,7 @@ class AppVM @Inject constructor(
     fun ensurePlayer(req: PlayReq) {
         if (exo != null && playerUrl == req.url) return
         releasePlayer()
-        val ctx = getApplication<Application>()
-        // Live: a dead connection must fail in ~20 s instead of hanging for the 60 s catalog timeout.
-        val http = if (req.kind == "live") Net.clientFor(20) else Net.client
-        val target = splitStreamHeaders(req.url)
-        val httpFactory = OkHttpDataSource.Factory(http).setUserAgent(target.headers["User-Agent"] ?: Net.UA)
-        val extraHeaders = target.headers.filterKeys { it != "User-Agent" }
-        if (extraHeaders.isNotEmpty()) httpFactory.setDefaultRequestProperties(extraHeaders)
-        val ds = DefaultDataSource.Factory(ctx, httpFactory)
-        val mode = when {
-            softwareForced.contains(req.url) -> "software"
-            smartDecoderOn && req.kind == "live" -> Store.decoderMode(req.src?.id.orEmpty(), req.item?.group.orEmpty())
-            else -> "auto"
-        }
-        val brokenHw = Store.getString("hwBrokenMimes", "").split(',').filter { it.isNotBlank() }.toSet()
-        val renderers = DefaultRenderersFactory(ctx)
-            .setEnableDecoderFallback(true)
-            .forceDisableMediaCodecAsynchronousQueueing()
-            .setMediaCodecSelector(adaptiveSelector(mode, brokenHw))
-        val isLive = req.kind == "live"
-        // Live TS from IPTV panels has frequent timestamp glitches; these flags make the TS
-        // extractor recover on non-IDR key frames and detect access units without AUD markers.
-        val extractors = DefaultExtractorsFactory().setTsExtractorFlags(
-            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
-        )
-        val builder = ExoPlayer.Builder(ctx, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(ds, extractors))
-            .setHandleAudioBecomingNoisy(true)
-            // Without this Wi-Fi can power-save mid-stream (screen dimmed/off) and the live feed stalls.
-            .setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)
-        if (isLive) {
-            // A bigger cushion (and a bigger refill after an underrun) absorbs provider jitter,
-            // which is what makes a live match freeze and then jump.
-            builder.setLoadControl(
-                DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20_000, 60_000, 3_000, 6_000)
-                    .setPrioritizeTimeOverSizeThresholds(true)
-                    .build()
-            )
-        }
-        val p = builder.build()
-        p.setAudioAttributes(
-            androidx.media3.common.AudioAttributes.Builder()
-                .setUsage(androidx.media3.common.C.USAGE_MEDIA)
-                .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
-                .build(),
-            true
-        )
+        val p = playerController.buildPlayer(req, softwareForced.contains(req.url), smartDecoderOn, speed)
         playerUrl = req.url
         playerItem = req.item
         playerKind = req.kind
@@ -968,13 +877,6 @@ class AppVM @Inject constructor(
                 handlePlaybackFailure(error, p)
             }
         })
-        // Live streams have no buffered timeline; non-1x playback often causes repeated stalls.
-        p.setPlaybackSpeed(if (req.kind == "live") 1f else speed)
-        p.setMediaItem(
-            MediaItem.Builder().setUri(target.url)
-                .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(req.title).build())
-                .build()
-        )
         p.playWhenReady = true
         exo = p
         p.prepare()
@@ -1099,19 +1001,15 @@ class AppVM @Inject constructor(
             val attempt = playerRetries
             val wait = (1000L * attempt).coerceAtMost(5000L)
             playerError = text(R.string.error_playback_reconnecting, attempt, maxRetries)
-            viewModelScope.launch {
-                delay(wait)
-                if (exo === p && playerError.isNotEmpty() && p.playWhenReady) try {
-                    // Without this the player resumes from its old (stale) position after an error.
-                    if (playerKind == "live") p.seekToDefaultPosition()
-                    p.prepare()
-                    p.play()
-                } catch (_: Exception) {
-                    playerError = text(R.string.error_playback_reconnect_failed)
-                }
-            }
+            playerController.scheduleReconnect(
+                player = p,
+                live = playerKind == "live",
+                waitMs = wait,
+                shouldContinue = { exo === p && playerError.isNotEmpty() && p.playWhenReady },
+                onFailure = { playerError = text(R.string.error_playback_reconnect_failed) }
+            )
         } else {
-            playerError = friendlyPlaybackError(error, getApplication<Application>())
+            playerError = playerController.friendlyPlaybackError(error)
             buffering = false
         }
     }

@@ -4,8 +4,8 @@
 
 - Repository: `/root/me/repo`, branch: `improvements`.
 - Current work: Phase 7c, repository/controller boundaries around the existing AppVM.
-- Latest pushed commit: `261e33f` (`Move sleep timer into player controller`).
-- Latest CI run: [44393817387](https://github.com/mejri02/LumoraphoneApp/actions/runs/44393817387), failed only in `PlayerControllerTest.controllerStartsDetachedAndCanBeReleased`; `assembleDebug` passed. The JVM dispatcher fallback fix is prepared for the next push.
+- Latest pushed commit: `eb27684` (`Make player controller JVM-testable`).
+- Latest CI run: [44402864839](https://github.com/mejri02/LumoraphoneApp/actions/runs/44402864839), green; `assembleDebug` and `testDebugUnitTest` passed.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -55,17 +55,18 @@
 - Added JVM tests using Turbine, MockK, and coroutines-test for the new repository/controller contracts.
 - Moved the resumable download engine, Wi-Fi policy, progress state, retry logic, file cleanup, and Media3 live reconnect helpers out of AppVM.
 - Moved sleep-timer scheduling and cancellation into `PlayerController`; AppVM retains the compatibility facade and existing user messages/state.
+- Moved Media3 player construction, adaptive decoder selection, friendly playback-error mapping, and delayed reconnect scheduling into `PlayerController`.
 - Fixed the Detekt 2.0 CLI input separator and removed the obsolete Detekt 1.x `build.maxIssues` config key; local Detekt and main-source ktlint checks pass.
 
 ### Half done
 
-- The detailed player construction and playback error policy still live in AppVM; the sleep timer, Media3 session/service hookup, and live reconnect primitive have moved.
+- Player listener state wiring, live stall watchdogs, format fallback, and software-decoder recovery still live in AppVM; player construction and the reusable playback-error primitives have moved.
 - Existing test-source ktlint findings remain covered by the non-blocking static-analysis job and are not part of the normal build gate.
 
 ### Next
 
-- The JVM-only `Dispatchers.Main` initialization failure in `PlayerController` is fixed locally. Main-source ktlint and Detekt pass; the targeted unit test cannot run locally because AAPT2 is x86-64 on this AArch64 host. Commit and push once to `improvements`, then wait for the normal CI build.
-- If green, continue extracting detailed player construction and playback error policy from AppVM before starting Phase 7d.
+- Main-source ktlint and Detekt pass for the current player extraction. Review the diff, commit and push once to `improvements`, then wait for the normal CI build; the Android compile/unit test cannot run locally because AAPT2 is x86-64 on this AArch64 host.
+- If green, continue extracting the live stall watchdog and player listener policy from AppVM before starting Phase 7d.
 
 ## Local verification limitation
 

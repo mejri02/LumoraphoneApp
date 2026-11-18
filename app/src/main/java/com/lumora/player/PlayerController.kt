@@ -1,11 +1,26 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package com.lumora.player
 
 import android.content.Context
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -57,6 +72,63 @@ class PlayerController @Inject constructor(
         PlaybackService.stop(context)
     }
 
+    fun buildPlayer(req: PlayReq, softwareForced: Boolean, smartDecoderOn: Boolean, speed: Float): ExoPlayer {
+        val http = if (req.kind == "live") Net.clientFor(20) else Net.client
+        val target = splitStreamHeaders(req.url)
+        val httpFactory = OkHttpDataSource.Factory(http)
+            .setUserAgent(target.headers["User-Agent"] ?: Net.UA)
+        val extraHeaders = target.headers.filterKeys { it != "User-Agent" }
+        if (extraHeaders.isNotEmpty()) httpFactory.setDefaultRequestProperties(extraHeaders)
+        val dataSource = DefaultDataSource.Factory(context, httpFactory)
+        val mode = when {
+            softwareForced -> "software"
+            smartDecoderOn && req.kind == "live" -> {
+                Store.decoderMode(req.src?.id.orEmpty(), req.item?.group.orEmpty())
+            }
+            else -> "auto"
+        }
+        val brokenHardware = Store.getString("hwBrokenMimes", "")
+            .split(',')
+            .filter { it.isNotBlank() }
+            .toSet()
+        val renderers = DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+            .forceDisableMediaCodecAsynchronousQueueing()
+            .setMediaCodecSelector(adaptiveSelector(mode, brokenHardware))
+        val extractors = DefaultExtractorsFactory().setTsExtractorFlags(
+            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+        )
+        val builder = ExoPlayer.Builder(context, renderers)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource, extractors))
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+        if (req.kind == "live") {
+            builder.setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(20_000, 60_000, 3_000, 6_000)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build()
+            )
+        }
+        return builder.build().also { player ->
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                true
+            )
+            player.setPlaybackSpeed(if (req.kind == "live") 1f else speed)
+            player.setMediaItem(
+                MediaItem.Builder()
+                    .setUri(target.url)
+                    .setMediaMetadata(MediaMetadata.Builder().setTitle(req.title).build())
+                    .build()
+            )
+        }
+    }
+
     fun isTransientError(error: PlaybackException): Boolean = when (error.errorCode) {
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
@@ -65,11 +137,48 @@ class PlayerController @Inject constructor(
         else -> false
     }
 
+    fun friendlyPlaybackError(error: PlaybackException): String {
+        val detail = (error.cause?.message ?: error.message ?: "").lowercase()
+        return when {
+            "timeout" in detail || "timed out" in detail -> context.getString(R.string.error_playback_timeout)
+            "404" in detail || "not found" in detail -> context.getString(R.string.error_playback_not_found)
+            "401" in detail || "403" in detail || "unauthorized" in detail || "forbidden" in detail ->
+                context.getString(R.string.error_playback_forbidden)
+            "cleartext" in detail -> context.getString(R.string.error_playback_cleartext)
+            "resolve host" in detail || "unknownhost" in detail || "network" in detail || "connect" in detail ->
+                context.getString(R.string.error_playback_network)
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ->
+                context.getString(R.string.error_playback_format)
+            else -> context.getString(R.string.error_playback_generic)
+        }
+    }
+
     fun reconnectLive(player: ExoPlayer) {
         player.stop()
         player.seekToDefaultPosition()
         player.prepare()
         player.playWhenReady = true
+    }
+
+    fun scheduleReconnect(
+        player: ExoPlayer,
+        live: Boolean,
+        waitMs: Long,
+        shouldContinue: () -> Boolean,
+        onFailure: () -> Unit
+    ) {
+        controllerScope.launch {
+            delay(waitMs)
+            if (!shouldContinue()) return@launch
+            try {
+                if (live) player.seekToDefaultPosition()
+                player.prepare()
+                player.play()
+            } catch (_: Exception) {
+                onFailure()
+            }
+        }
     }
 
     fun setSleepTimer(minutes: Int, onFinished: () -> Unit): Long {
@@ -108,3 +217,24 @@ class PlayerController @Inject constructor(
             main
         }.getOrDefault(Dispatchers.Default)
 }
+
+private fun adaptiveSelector(mode: String, brokenHardware: Set<String>): MediaCodecSelector =
+    object : MediaCodecSelector {
+        override fun getDecoderInfos(
+            mimeType: String,
+            requiresSecureDecoder: Boolean,
+            requiresTunnelingDecoder: Boolean
+        ): List<MediaCodecInfo> {
+            val infos = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                mimeType,
+                requiresSecureDecoder,
+                requiresTunnelingDecoder
+            )
+            if (!mimeType.startsWith("video/")) return infos
+            return when {
+                mode == "software" || mimeType in brokenHardware -> infos.sortedBy { it.hardwareAccelerated }
+                mode == "hardware" -> infos.sortedByDescending { it.hardwareAccelerated }
+                else -> infos
+            }
+        }
+    }
