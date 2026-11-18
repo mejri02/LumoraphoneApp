@@ -4,8 +4,8 @@
 
 - Repository: `/root/me/repo`, branch: `improvements`.
 - Current work: Phase 7c, repository/controller boundaries around the existing AppVM.
-- Latest pushed commit: `eb27684` (`Make player controller JVM-testable`).
-- Latest CI run: [44402864839](https://github.com/mejri02/LumoraphoneApp/actions/runs/44402864839), green; `assembleDebug` and `testDebugUnitTest` passed.
+- Latest pushed commit: `66121bf` (`Move player construction into controller`).
+- Latest CI run: [44405405364](https://github.com/mejri02/LumoraphoneApp/actions/runs/44405405364), green; `assembleDebug` and `testDebugUnitTest` passed.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -56,17 +56,18 @@
 - Moved the resumable download engine, Wi-Fi policy, progress state, retry logic, file cleanup, and Media3 live reconnect helpers out of AppVM.
 - Moved sleep-timer scheduling and cancellation into `PlayerController`; AppVM retains the compatibility facade and existing user messages/state.
 - Moved Media3 player construction, adaptive decoder selection, friendly playback-error mapping, and delayed reconnect scheduling into `PlayerController`.
+- Moved the live stall watchdog and its retry budget into `PlayerController`; AppVM still owns the user-facing state callbacks.
 - Fixed the Detekt 2.0 CLI input separator and removed the obsolete Detekt 1.x `build.maxIssues` config key; local Detekt and main-source ktlint checks pass.
 
 ### Half done
 
-- Player listener state wiring, live stall watchdogs, format fallback, and software-decoder recovery still live in AppVM; player construction and the reusable playback-error primitives have moved.
+- Player listener state wiring, Xtream format fallback, and software-decoder recovery still live in AppVM; player construction, error primitives, and the live stall watchdog have moved.
 - Existing test-source ktlint findings remain covered by the non-blocking static-analysis job and are not part of the normal build gate.
 
 ### Next
 
 - Main-source ktlint and Detekt pass for the current player extraction. Review the diff, commit and push once to `improvements`, then wait for the normal CI build; the Android compile/unit test cannot run locally because AAPT2 is x86-64 on this AArch64 host.
-- If green, continue extracting the live stall watchdog and player listener policy from AppVM before starting Phase 7d.
+- If green, continue extracting player listener state/error policy and the remaining format/decoder recovery helpers from AppVM before starting Phase 7d.
 
 ## Local verification limitation
 

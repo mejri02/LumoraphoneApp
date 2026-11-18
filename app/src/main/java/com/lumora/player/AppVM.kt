@@ -231,7 +231,6 @@ class AppVM @Inject constructor(
     private var playerItem: Item? = null
     private var playerKind = ""
     private var playerRetries = 0
-    private var liveAutoRetryCount = 0
     private var liveFormatFallbackUsed = false
     private var resumeAt = 0L
     private val softwareForced = mutableSetOf<String>()
@@ -724,7 +723,7 @@ class AppVM @Inject constructor(
         val shownItem = displayItem(it)
         val s = srcOf(shownItem.srcId) ?: src() ?: return
         liveFormatFallbackUsed = false
-        liveAutoRetryCount = 0
+        playerController.resetLiveAutoRetryCount()
         bumpView(it)
         if (s.type == "stalker") {
             viewModelScope.launch {
@@ -834,7 +833,7 @@ class AppVM @Inject constructor(
                 isPlaying = v
                 if (v && exo === p) {
                     // A successful recovery means the next interruption gets a fresh retry budget.
-                    liveAutoRetryCount = 0
+                    playerController.resetLiveAutoRetryCount()
                     playerRetries = 0
                 }
             }
@@ -930,60 +929,21 @@ class AppVM @Inject constructor(
         // Some IPTV servers silently stop sending data without raising a player error.
         // Watch live playback for a prolonged stall and reconnect to the same channel.
         if (req.kind == "live") {
-            viewModelScope.launch {
-                var lastPosition = -1L
-                var unchangedSince = 0L
-                while (exo === p && playing?.url == req.url) {
-                    delay(5000L)
-                    if (exo !== p || playing?.url != req.url) break
-                    if (!p.playWhenReady) {
-                        lastPosition = p.currentPosition
-                        unchangedSince = 0L
-                        continue
-                    }
-                    val position = p.currentPosition
-                    val activelyPlaying = p.isPlaying
-                    if (activelyPlaying) {
-                        lastPosition = position
-                        unchangedSince = 0L
-                        continue
-                    }
-                    if (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING) {
-                        if (lastPosition < 0L || position != lastPosition) {
-                            lastPosition = position
-                            unchangedSince = System.currentTimeMillis()
-                        } else if (unchangedSince == 0L) {
-                            unchangedSince = System.currentTimeMillis()
-                        } else {
-                            val stalledFor = System.currentTimeMillis() - unchangedSince
-                            if (stalledFor >= 15_000L) {
-                                if (liveAutoRetryCount < 5) {
-                                    liveAutoRetryCount++
-                                    playerError = text(R.string.error_playback_live_reconnecting, liveAutoRetryCount)
-                                    buffering = true
-                                    delay((1000L * liveAutoRetryCount).coerceAtMost(5000L))
-                                    if (exo === p && playing?.url == req.url && p.playWhenReady) {
-                                        try {
-                                            playerController.reconnectLive(p)
-                                            lastPosition = -1L
-                                            unchangedSince = System.currentTimeMillis()
-                                        } catch (_: Exception) {
-                                            playerError = text(R.string.error_playback_live_reconnect_failed)
-                                        }
-                                    }
-                                } else {
-                                    playerError = text(R.string.error_playback_live_retries_exhausted)
-                                    buffering = false
-                                    break
-                                }
-                            }
-                        }
-                    } else {
-                        lastPosition = position
-                        unchangedSince = 0L
-                    }
+            playerController.watchLiveStall(
+                player = p,
+                isCurrent = { exo === p && playing?.url == req.url },
+                onRetry = { attempt ->
+                    playerError = text(R.string.error_playback_live_reconnecting, attempt)
+                    buffering = true
+                },
+                onRetriesExhausted = {
+                    playerError = text(R.string.error_playback_live_retries_exhausted)
+                    buffering = false
+                },
+                onReconnectFailed = {
+                    playerError = text(R.string.error_playback_live_reconnect_failed)
                 }
-            }
+            )
         }
     }
 

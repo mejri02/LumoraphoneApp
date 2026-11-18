@@ -9,6 +9,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -55,6 +56,8 @@ class PlayerController @Inject constructor(
     private var mediaSession: MediaSession? = null
     private val controllerScope = CoroutineScope(SupervisorJob() + controllerDispatcher())
     private var sleepJob: Job? = null
+    private var liveWatchJob: Job? = null
+    private var liveAutoRetryCount = 0
     private val _state = MutableStateFlow(PlayerControllerState())
     val state: StateFlow<PlayerControllerState> = _state.asStateFlow()
 
@@ -67,6 +70,8 @@ class PlayerController @Inject constructor(
     }
 
     fun release(player: ExoPlayer? = null) {
+        liveWatchJob?.cancel()
+        liveWatchJob = null
         releaseSession()
         player?.release()
         PlaybackService.stop(context)
@@ -159,6 +164,71 @@ class PlayerController @Inject constructor(
         player.seekToDefaultPosition()
         player.prepare()
         player.playWhenReady = true
+    }
+
+    fun resetLiveAutoRetryCount() {
+        liveAutoRetryCount = 0
+    }
+
+    fun watchLiveStall(
+        player: ExoPlayer,
+        isCurrent: () -> Boolean,
+        onRetry: (Int) -> Unit,
+        onRetriesExhausted: () -> Unit,
+        onReconnectFailed: () -> Unit
+    ) {
+        liveWatchJob?.cancel()
+        liveWatchJob = controllerScope.launch {
+            var lastPosition = -1L
+            var unchangedSince = 0L
+            while (isCurrent()) {
+                delay(5000L)
+                if (!isCurrent()) break
+                if (!player.playWhenReady) {
+                    lastPosition = player.currentPosition
+                    unchangedSince = 0L
+                    continue
+                }
+                val position = player.currentPosition
+                if (player.isPlaying) {
+                    lastPosition = position
+                    unchangedSince = 0L
+                    continue
+                }
+                if (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING) {
+                    if (lastPosition < 0L || position != lastPosition) {
+                        lastPosition = position
+                        unchangedSince = System.currentTimeMillis()
+                    } else if (unchangedSince == 0L) {
+                        unchangedSince = System.currentTimeMillis()
+                    } else {
+                        val stalledFor = System.currentTimeMillis() - unchangedSince
+                        if (stalledFor >= 15_000L) {
+                            if (liveAutoRetryCount < 5) {
+                                liveAutoRetryCount++
+                                onRetry(liveAutoRetryCount)
+                                delay((1000L * liveAutoRetryCount).coerceAtMost(5000L))
+                                if (isCurrent() && player.playWhenReady) {
+                                    try {
+                                        reconnectLive(player)
+                                        lastPosition = -1L
+                                        unchangedSince = System.currentTimeMillis()
+                                    } catch (_: Exception) {
+                                        onReconnectFailed()
+                                    }
+                                }
+                            } else {
+                                onRetriesExhausted()
+                                break
+                            }
+                        }
+                    }
+                } else {
+                    lastPosition = position
+                    unchangedSince = 0L
+                }
+            }
+        }
     }
 
     fun scheduleReconnect(
