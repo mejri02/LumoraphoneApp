@@ -1,9 +1,10 @@
-@file:OptIn(androidx.media3.common.util.UnstableApi::class)
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 
 package com.lumora.player
 
 import android.app.Application
 import android.content.Context
+import androidx.annotation.StringRes
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -64,17 +65,17 @@ fun fmtBytes(b: Long): String = when {
 
 fun AppVM.locked(group: String): Boolean = pin.isNotEmpty() && !unlocked && ADULT.containsMatchIn(group)
 
-private fun friendlyPlaybackError(error: PlaybackException): String {
+private fun friendlyPlaybackError(error: PlaybackException, context: Context): String {
     val detail = (error.cause?.message ?: error.message ?: "").lowercase()
     return when {
-        "timeout" in detail || "timed out" in detail -> "The stream took too long to respond. Check your internet and retry."
-        "404" in detail || "not found" in detail -> "This channel or stream is unavailable (not found). Try another channel."
-        "401" in detail || "403" in detail || "unauthorized" in detail || "forbidden" in detail -> "Access was denied by the provider. Check your subscription or playlist details."
-        "cleartext" in detail -> "The provider connection is blocked by Android security settings."
-        "resolve host" in detail || "unknownhost" in detail || "network" in detail || "connect" in detail -> "Cannot reach the stream server. Check your internet connection."
+        "timeout" in detail || "timed out" in detail -> context.getString(R.string.error_playback_timeout)
+        "404" in detail || "not found" in detail -> context.getString(R.string.error_playback_not_found)
+        "401" in detail || "403" in detail || "unauthorized" in detail || "forbidden" in detail -> context.getString(R.string.error_playback_forbidden)
+        "cleartext" in detail -> context.getString(R.string.error_playback_cleartext)
+        "resolve host" in detail || "unknownhost" in detail || "network" in detail || "connect" in detail -> context.getString(R.string.error_playback_network)
         error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
-            error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED -> "The stream format is invalid or unsupported. Try another source."
-        else -> "Playback failed. The stream may be offline or unsupported. Check your connection and retry."
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED -> context.getString(R.string.error_playback_format)
+        else -> context.getString(R.string.error_playback_generic)
     }
 }
 
@@ -98,6 +99,14 @@ private fun adaptiveSelector(mode: String, brokenHw: Set<String>): MediaCodecSel
     }
 
 class AppVM(app: Application) : AndroidViewModel(app) {
+    private fun text(@StringRes id: Int, vararg args: Any): String =
+        getApplication<Application>().getString(id, *args)
+
+    private fun sourceCount(count: Int): String {
+        val resources = getApplication<Application>().resources
+        return resources.getQuantityString(R.plurals.source_count, count, count)
+    }
+
     val sources = mutableStateListOf<Source>()
     val favs = mutableStateListOf<Item>()
     val progress = mutableStateListOf<Progress>()
@@ -105,6 +114,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     val downloads = mutableStateListOf<Download>()
     val catalog = mutableStateMapOf<String, List<Item>>()
     val loading = mutableStateMapOf<String, Boolean>()
+    val catalogErrors = mutableStateMapOf<String, String>()
     val dlInfo = mutableStateMapOf<String, DlInfo>()
 
     val accents: List<Int> = listOf(0xFFE5173F.toInt(), 0xFF8B5CF6.toInt(), 0xFF3B82F6.toInt(), 0xFF10B981.toInt())
@@ -174,6 +184,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     var autoNext by mutableStateOf(Store.getBool("autoNext", true))
     var keepOn by mutableStateOf(Store.getBool("keepOn", true))
     var gridSize by mutableStateOf(Store.getString("grid", "1").toIntOrNull()?.coerceIn(0, 2) ?: 1)
+    var backgroundDimming by mutableIntStateOf(
+        Store.getString("backgroundDimming", "40").toIntOrNull()?.coerceIn(0, 80) ?: 40
+    )
     var wifiOnly by mutableStateOf(Store.getBool("wifiOnly", false))
     // Opt-in: accept self-signed / expired certificates from IPTV providers (never for the Stalker relay).
     var insecureTls by mutableStateOf(Store.getBool("insecureTls", false).also { Net.allowInsecureTls = it })
@@ -229,7 +242,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun clearRecentSearches() {
         recentSearches = emptyList()
         Store.putString("recentSearches", "")
-        message = "Search history cleared"
+        message = text(R.string.message_search_history_cleared)
     }
 
     // ---------- sleep timer: pauses playback after the chosen number of minutes ----------
@@ -240,17 +253,17 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         sleepJob?.cancel()
         if (minutes <= 0) {
             sleepAt = 0L
-            message = "Sleep timer off"
+            message = text(R.string.message_sleep_timer_off)
             return
         }
         sleepAt = System.currentTimeMillis() + minutes * 60_000L
-        message = "Sleep timer set: $minutes min"
+        message = text(R.string.message_sleep_timer_set, minutes)
         sleepJob = viewModelScope.launch {
             delay(minutes * 60_000L)
             sleepAt = 0L
             saveCurrentProgress()
             exo?.pause()
-            message = "Sleep timer ended. Playback paused"
+            message = text(R.string.message_sleep_timer_ended)
         }
     }
 
@@ -438,6 +451,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         viewed.addAll(Store.viewsFor(id))
         catalog.clear()
         loading.clear()
+        catalogErrors.clear()
         updatedAt.clear()
         detail = null
         meta = null
@@ -448,6 +462,16 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         unlocked = false
     }
 
+    fun openCategory(ref: GroupRef) {
+        openGroup = ref
+        if (ref.name.isNotBlank()) {
+            Store.putString("recentGroup:$activeSrc:${ref.kind}", ref.name)
+        }
+    }
+
+    fun recentCategory(kind: String): String =
+        Store.getString("recentGroup:$activeSrc:$kind")
+
     fun saveSource(s: Source) {
         val i = sources.indexOfFirst { it.id == s.id }
         // Cached lists are keyed by credentials; drop the old ones so edits do not leave orphans.
@@ -456,9 +480,10 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         Store.saveSources(sources)
         catalog.clear()
         loading.clear()
+        catalogErrors.clear()
         updatedAt.clear()
         selectSource(s.id)
-        message = "Account saved. Loading the new account…"
+        message = text(R.string.message_source_saved)
     }
 
     fun deleteSource(id: String) {
@@ -478,40 +503,45 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         if (s.type != "xtream") return
         val key = sourceCacheKey(s)
         // Already known (or loading): do not hit the provider again. Only a failed lookup is retried.
-        if (!force && accountExpiry[key]?.let { it != "Could not load expiry" } == true) return
-        accountExpiry[key] = "Loading subscription…"
+        if (!force && accountExpiry[key]?.let { it != text(R.string.error_account_expiry) } == true) return
+        accountExpiry[key] = text(R.string.account_subscription_loading)
         viewModelScope.launch {
             try {
                 val info = withContext(Dispatchers.IO) {
                     val raw = Net.text(Xtream.api(s), 30)
                     org.json.JSONObject(raw).optJSONObject("user_info")
-                        ?: throw java.io.IOException("Account details unavailable")
+                        ?: throw java.io.IOException(text(R.string.error_account_unavailable))
                 }
                 val exp = info.optString("exp_date").toLongOrNull() ?: 0L
-                val status = info.optString("status").ifBlank { "Unknown" }
+                val status = info.optString("status").ifBlank { text(R.string.common_unknown) }
                 accountStatus[key] = status
                 val maxC = info.optString("max_connections").trim().takeUnless { it == "null" }.orEmpty()
                 val actC = info.optString("active_cons").trim().takeUnless { it == "null" }.orEmpty()
                 val created = info.optString("created_at").toLongOrNull() ?: 0L
                 val parts = ArrayList<String>()
-                if (maxC.isNotBlank()) parts.add("Connections: " + (if (actC.isNotBlank()) "$actC / $maxC" else maxC))
-                if (info.optString("is_trial") == "1") parts.add("Trial account")
-                if (created > 0L) parts.add("Created: " + java.text.DateFormat.getDateInstance().format(java.util.Date(created * 1000L)))
+                if (maxC.isNotBlank()) {
+                    parts.add(text(R.string.account_connections, if (actC.isNotBlank()) "$actC / $maxC" else maxC))
+                }
+                if (info.optString("is_trial") == "1") parts.add(text(R.string.error_trial_account))
+                if (created > 0L) {
+                    val createdDate = java.text.DateFormat.getDateInstance().format(java.util.Date(created * 1000L))
+                    parts.add(text(R.string.account_created, createdDate))
+                }
                 accountConn[key] = parts.joinToString(" · ")
                 accountExpiry[key] = if (exp > 0L) {
                     val date = java.text.DateFormat.getDateTimeInstance(
                         java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT
                     ).format(java.util.Date(exp * 1000L))
                     val remaining = exp * 1000L - System.currentTimeMillis()
-                    if (remaining <= 0L) "Expired · $date"
+                    if (remaining <= 0L) text(R.string.account_expired, date)
                     else {
                         val days = remaining / 86_400_000L
-                        "Expires: $date · ${days} day(s) left"
+                        text(R.string.account_expires, date, days)
                     }
-                } else "Expiry not provided by server"
+                } else text(R.string.error_expiry_not_provided)
             } catch (e: Exception) {
-                accountExpiry[key] = "Could not load expiry"
-                accountStatus[key] = e.message ?: "Connection error"
+                accountExpiry[key] = text(R.string.error_account_expiry)
+                accountStatus[key] = e.message ?: text(R.string.error_connection)
             }
         }
     }
@@ -530,11 +560,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                         val n = rd.read(buf)
                         if (n > 0) String(buf, 0, n) else ""
                     }
-                    if (!head.contains("#EXTM3U") && !head.contains("#EXTINF")) throw java.io.IOException("Not a valid M3U playlist")
+                    if (!head.contains("#EXTM3U") && !head.contains("#EXTINF")) throw java.io.IOException(text(R.string.error_m3u_invalid))
                 }
                 done(null)
             } catch (e: Exception) {
-                done(e.message ?: "Unknown error")
+                done(e.message ?: text(R.string.error_unknown))
             }
         }
     }
@@ -579,6 +609,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                         if (src()?.let { sourceCacheKey(it) } == sourceCacheKey(s)) {
                             catalog[kind] = list
                             updatedAt[kind] = System.currentTimeMillis()
+                            catalogErrors.remove(kind)
                         }
                         CatalogCache.write(sourceCacheKey(s), kind, list)
                     } else {
@@ -592,6 +623,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                             catalog["live"] = r.first
                             catalog["vod"] = r.second
                             catalog["series"] = emptyList()
+                            catalogErrors.remove("live")
+                            catalogErrors.remove("vod")
+                            catalogErrors.remove("series")
                             val now = System.currentTimeMillis()
                             updatedAt["live"] = now; updatedAt["vod"] = now; updatedAt["series"] = now
                         }
@@ -601,8 +635,10 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 if (e is CancellationException) throw e
                 if (src()?.let { sourceCacheKey(it) } == sourceCacheKey(s)) {
                     if (!catalog.containsKey(kind)) catalog[kind] = emptyList()
+                    catalogErrors[kind] = if (e is OutOfMemoryError) text(R.string.error_playlist_too_large)
+                    else e.message ?: text(R.string.error_network)
                     if (force || (catalog[kind]?.isEmpty() != false)) {
-                        message = if (e is OutOfMemoryError) "Playlist too large for this device's memory" else (e.message ?: "Network error")
+                        message = catalogErrors[kind].orEmpty()
                     }
                 }
             }
@@ -612,7 +648,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun refreshAll() {
         listOf("live", "vod", "series").forEach { load(it, force = true) }
-        message = "Updating lists…"
+        message = text(R.string.message_lists_updating)
     }
 
     fun changeRefresh(h: Int) {
@@ -624,7 +660,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         CatalogCache.clear()
         catalog.clear()
         updatedAt.clear()
-        message = "Saved lists cleared"
+        message = text(R.string.message_lists_cleared)
     }
 
     // ---------- sorting of posters ----------
@@ -815,14 +851,14 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             startPlayback(req)
             return
         }
-        message = "Connecting to TV…"
+        message = text(R.string.message_tv_connecting)
         viewModelScope.launch {
             val ok = TvLink.sendWhenReachable("cast", castData(req, 0), 8000)
             if (ok) {
-                message = "Sent to TV"
+                message = text(R.string.message_tv_sent)
             } else {
                 startPlayback(req)
-                message = "TV is offline, playing on this phone"
+                message = text(R.string.message_tv_offline_phone)
             }
         }
     }
@@ -835,7 +871,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             releasePlayer()
             // Leaving `playing` set would leave an empty black player area on the detail page.
             playing = null
-            message = "This stream type ($scheme://) is not supported. Ask your provider for an http/HLS link."
+            message = text(R.string.message_unsupported_stream, scheme)
             return
         }
         ensurePlayer(req)
@@ -1057,7 +1093,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                             if (stalledFor >= 15_000L) {
                                 if (liveAutoRetryCount < 5) {
                                     liveAutoRetryCount++
-                                    playerError = "Live stream stopped. Reconnecting… ($liveAutoRetryCount/5)"
+                                    playerError = text(R.string.error_playback_live_reconnecting, liveAutoRetryCount)
                                     buffering = true
                                     delay((1000L * liveAutoRetryCount).coerceAtMost(5000L))
                                     if (exo === p && playing?.url == req.url && p.playWhenReady) {
@@ -1066,11 +1102,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                                             lastPosition = -1L
                                             unchangedSince = System.currentTimeMillis()
                                         } catch (_: Exception) {
-                                            playerError = "Live reconnection failed"
+                                            playerError = text(R.string.error_playback_live_reconnect_failed)
                                         }
                                     }
                                 } else {
-                                    playerError = "Live stream stopped after 5 reconnection attempts. Tap Retry to try again."
+                                    playerError = text(R.string.error_playback_live_retries_exhausted)
                                     buffering = false
                                     break
                                 }
@@ -1113,7 +1149,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             playerRetries++
             val attempt = playerRetries
             val wait = (1000L * attempt).coerceAtMost(5000L)
-            playerError = "Reconnecting… ($attempt/$maxRetries)"
+            playerError = text(R.string.error_playback_reconnecting, attempt, maxRetries)
             viewModelScope.launch {
                 delay(wait)
                 if (exo === p && playerError.isNotEmpty() && p.playWhenReady) try {
@@ -1122,11 +1158,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                     p.prepare()
                     p.play()
                 } catch (_: Exception) {
-                    playerError = "Unable to reconnect. Check your connection and try again."
+                    playerError = text(R.string.error_playback_reconnect_failed)
                 }
             }
         } else {
-            playerError = friendlyPlaybackError(error)
+            playerError = friendlyPlaybackError(error, getApplication<Application>())
             buffering = false
         }
     }
@@ -1156,7 +1192,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val next = episodes.getOrNull(idx + 1) ?: return
         if (next.id == finished.id) return
         playEpisode(serie, next)
-        message = "Next episode"
+        message = text(R.string.message_next_episode)
     }
 
     fun saveCurrentProgress() {
@@ -1241,13 +1277,13 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun cast(p: PlayReq, startSec: Long, closePlayer: Boolean) {
         if (!TvLink.paired()) {
-            message = "Link a TV first"
+            message = text(R.string.message_link_tv_first)
             return
         }
-        message = "Connecting to TV…"
+        message = text(R.string.message_tv_connecting)
         viewModelScope.launch {
             val ok = TvLink.sendWhenReachable("cast", castData(p, startSec), 8000)
-            message = if (ok) "Sent to TV" else "Could not reach the TV (same Wi-Fi?)"
+            message = text(if (ok) R.string.message_tv_sent else R.string.message_tv_unreachable)
             if (ok && closePlayer) { releasePlayer(); playing = null; full = false; minimized = false }
         }
     }
@@ -1267,7 +1303,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun castItem(it: Item) {
         if (!TvLink.paired()) {
-            message = "Link a TV first"
+            message = text(R.string.message_link_tv_first)
             return
         }
         val s = srcOf(it.srcId) ?: src() ?: return
@@ -1275,7 +1311,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             nextEpisodeFor(it)?.let { e -> e.copy(name = it.name + " · S" + e.season + "E" + e.num, logo = e.logo.ifBlank { it.logo }, parent = it.id) }
         } else it
         if (target == null) {
-            message = "Episodes are still loading"
+            message = text(R.string.message_episodes_loading)
             return
         }
         viewModelScope.launch {
@@ -1296,7 +1332,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             .put("name", s.name).put("format", s.format).put("mac", s.mac)
         viewModelScope.launch {
             val ok = TvLink.sendWhenReachable("source", JSONObject().put("source", m))
-            message = if (ok) "Source sent to TV" else "Could not reach the TV (same Wi-Fi?)"
+            message = text(if (ok) R.string.message_tv_source_sent else R.string.message_tv_unreachable)
         }
     }
 
@@ -1394,11 +1430,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         when {
             d == null -> {
                 if (srcOf(item.srcId) == null) {
-                    message = "This title's source was removed"
+                    message = text(R.string.message_source_removed)
                     return
                 }
                 if (wifiOnly && !onWifi()) {
-                    message = "Wi-Fi only downloads are on. Connect to Wi-Fi or turn it off in Settings."
+                    message = text(R.string.message_wifi_only)
                     return
                 }
                 val file = File(dlDir(), downloadFileName(item))
@@ -1406,17 +1442,17 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 downloads.add(0, nd)
                 Store.saveDownloads(downloads)
                 startDownload(nd)
-                message = "Download started"
+                message = text(R.string.message_download_started)
             }
-            d.done -> message = "Already downloaded"
+            d.done -> message = text(R.string.message_already_downloaded)
             dlJobs[key]?.isActive == true -> pauseDownload(d)
             else -> {
                 if (wifiOnly && !onWifi()) {
-                    message = "Wi-Fi only downloads are on. Connect to Wi-Fi or turn it off in Settings."
+                    message = text(R.string.message_wifi_only)
                     return
                 }
                 startDownload(d)
-                message = "Download resumed"
+                message = text(R.string.message_download_resumed)
             }
         }
     }
@@ -1559,7 +1595,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val size = if (f.exists()) f.length() else 0L
         val total = dlInfo[key]?.total?.takeIf { it > 0L } ?: d.total
         setDl(key, progressInfo(size, total).copy(status = "Paused · tap to resume", paused = true))
-        message = "Download paused"
+        message = text(R.string.downloads_paused)
     }
 
     private fun progressInfo(done: Long, total: Long): DlInfo {
@@ -1592,7 +1628,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun playOffline(d: Download) {
         val f = File(d.path)
         if (!f.exists()) {
-            message = "The file is missing"
+            message = text(R.string.message_file_missing)
             return
         }
         showSettings = false
@@ -1643,7 +1679,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun changeCastOn(v: Boolean) {
         castOn = v
         Store.putBool("castOn", v)
-        message = if (v) "Playing on TV when it is connected" else "Cast off: playing on this phone"
+        message = text(if (v) R.string.message_tv_playing_enabled else R.string.message_tv_playing_disabled)
     }
 
     fun clearFavs() {
@@ -1666,17 +1702,23 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         Store.putString("grid", gridSize.toString())
     }
 
+    fun changeBackgroundDimming(percent: Int) {
+        val clamped = percent.coerceIn(0, 80)
+        backgroundDimming = clamped
+        Store.putString("backgroundDimming", clamped.toString())
+    }
+
     fun changeInsecureTls(v: Boolean) {
         insecureTls = v
         Net.allowInsecureTls = v
         Store.putBool("insecureTls", v)
-        message = if (v) "Self-signed certificates are now accepted" else "Certificates are checked again"
+        message = text(if (v) R.string.message_certificates_accepted else R.string.message_certificates_checked)
     }
 
     fun changeWifiOnly(v: Boolean) {
         wifiOnly = v
         Store.putBool("wifiOnly", v)
-        message = if (v) "Downloads will wait for Wi-Fi" else "Downloads can now use mobile data"
+        message = text(if (v) R.string.message_wifi_downloads else R.string.message_mobile_downloads)
     }
 
     fun changeSpeed(v: Float) {
@@ -1736,6 +1778,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             .put("autoNext", autoNext)
             .put("keepOn", keepOn)
             .put("grid", gridSize)
+            .put("backgroundDimming", backgroundDimming)
             .put("wifiOnly", wifiOnly)
             .put("smartDecoderOn", smartDecoderOn)
             .put("playlistEditorOn", playlistEditorOn)
@@ -1781,6 +1824,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             changeAutoNext(st.optBoolean("autoNext", autoNext))
             changeKeepOn(st.optBoolean("keepOn", keepOn))
             changeGridSize(st.optInt("grid", gridSize))
+            changeBackgroundDimming(st.optInt("backgroundDimming", backgroundDimming))
             changeWifiOnly(st.optBoolean("wifiOnly", wifiOnly))
             setSmartDecoder(st.optBoolean("smartDecoderOn", smartDecoderOn))
             setPlaylistEditor(st.optBoolean("playlistEditorOn", playlistEditorOn))
@@ -1842,7 +1886,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
         val want = root.optJSONObject("settings")?.optString("activeSrc").orEmpty()
         selectSource(if (want in ids) want else restored.first().id)
-        message = "Backup restored: ${restored.size} source(s)"
+        message = text(R.string.message_backup_restored, sourceCount(restored.size))
         return restored.size
     }
 
@@ -1861,15 +1905,15 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 val txt = if (pw.isEmpty()) plain else withContext(Dispatchers.Default) { BackupCrypto.encrypt(plain, pw) }
                 withContext(Dispatchers.IO) {
                     val out = getApplication<Application>().contentResolver.openOutputStream(uri)
-                        ?: throw IOException("Cannot open the selected file")
+                        ?: throw IOException(text(R.string.error_file_open))
                     out.use {
                         it.write(txt.toByteArray(Charsets.UTF_8))
                         it.flush()
                     }
                 }
-                message = "Backup saved (${sources.size} source(s))"
+                message = text(R.string.message_backup_saved, sourceCount(sources.size))
             } catch (e: Exception) {
-                message = "Backup failed: ${e.message ?: "unknown error"}"
+                message = text(R.string.error_backup_save, e.message ?: text(R.string.error_unknown))
             }
         }
     }
@@ -1880,11 +1924,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 val txt = withContext(Dispatchers.IO) {
                     getApplication<Application>().contentResolver.openInputStream(uri)
                         ?.bufferedReader()?.use { it.readText() }
-                        ?: throw IOException("Cannot open the selected file")
+                        ?: throw IOException(text(R.string.error_file_open))
                 }
                 if (BackupCrypto.isEncrypted(txt)) pendingEncryptedBackup = txt else restoreBackup(txt)
             } catch (e: Exception) {
-                message = "Restore failed: ${e.message ?: "unknown error"}"
+                message = text(R.string.error_backup_restore, e.message ?: text(R.string.error_unknown))
             }
         }
     }
@@ -1898,7 +1942,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 pendingEncryptedBackup = null
                 restoreBackup(plain)
             } catch (e: Exception) {
-                message = "Restore failed: ${e.message ?: "unknown error"}"
+                message = text(R.string.error_backup_restore, e.message ?: text(R.string.error_unknown))
             }
         }
     }

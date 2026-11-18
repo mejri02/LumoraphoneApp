@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- IPTV providers commonly expose HTTP streams; certificate exceptions remain an explicit app setting. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <!-- Do not trust user-installed CAs. Net's explicit self-signed setting remains separate. -->
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

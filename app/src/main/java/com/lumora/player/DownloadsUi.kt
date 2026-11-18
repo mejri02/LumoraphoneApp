@@ -1,4 +1,8 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.lumora.player
+
+import androidx.compose.ui.res.stringResource
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -6,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -20,7 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 
 /** Small bar shown at the bottom while a video is minimized. Tap it to open the video again. */
@@ -40,27 +46,27 @@ fun MiniPlayer(vm: AppVM, modifier: Modifier = Modifier) {
         }
     }
     Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xF21C1C26)).clickable { vm.expand() }
+        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface).clickable { vm.expand() }
     ) {
         Row(
             Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.width(56.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF09090E))) {
+            Box(Modifier.width(56.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
                 val logo = req.item?.logo.orEmpty()
-                if (logo.startsWith("http")) AsyncImage(model = logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                if (logo.startsWith("http")) AsyncImage(model = logo, contentDescription = req.item?.name ?: req.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                Text(req.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                Text(req.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = MaterialTheme.typography.bodyMedium.fontSize, fontWeight = FontWeight.SemiBold, color = Color.White)
                 Text(
                     if (req.kind == "live") "● LIVE" else fmtTime(pos) + " / " + fmtTime(dur),
-                    fontSize = 11.sp, color = Color(0xFFB8BBC6)
+                    fontSize = MaterialTheme.typography.labelSmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             IconButton(onClick = { vm.togglePlay() }) {
-                Icon(if (vm.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause", tint = Color.White)
+                Icon(if (vm.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, stringResource(R.string.downloads_play_or_pause), tint = Color.White)
             }
-            IconButton(onClick = { vm.closeDetail() }) { Icon(Icons.Default.Close, "Close", tint = Color.White) }
+            IconButton(onClick = { vm.closeDetail() }) { Icon(Icons.Default.Close, stringResource(R.string.common_close), tint = Color.White) }
         }
         if (req.kind != "live" && dur > 0L) {
             LinearProgressIndicator(
@@ -79,68 +85,97 @@ fun DownloadsScreen(vm: AppVM) {
     BackHandler { vm.showDownloads = false }
     Column(Modifier.fillMaxSize().themeBackground().blockTouches().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.showDownloads = false }) { Icon(Icons.Default.ArrowBack, "Back") }
+            IconButton(onClick = { vm.showDownloads = false }) { Icon(Icons.Default.ArrowBack, stringResource(R.string.common_back)) }
             Column(Modifier.weight(1f)) {
-                Text("Downloads", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.settings_downloads), fontSize = MaterialTheme.typography.titleLarge.fontSize, fontWeight = FontWeight.Bold)
                 if (vm.downloads.isNotEmpty()) {
                     val used = vm.downloads.sumOf { d -> vm.dlInfo[d.item.key]?.done ?: 0L }
-                    Text("${vm.downloads.size} item(s) · ${fmtBytes(used)} used", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${vm.downloads.size} item(s) · ${fmtBytes(used)} used", fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
         if (vm.downloads.isEmpty()) {
-            EmptyState("No downloads yet", "Open a movie or episode and tap Download.")
+            EmptyState(
+                stringResource(R.string.downloads_empty_title),
+                stringResource(R.string.downloads_empty_hint),
+                illustration = R.drawable.empty_favorites
+            )
         } else {
             LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                Modifier.fillMaxSize().restoreChildFocus(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                ),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(vm.downloads.toList()) { d -> DownloadRow(vm, d) }
+                items(vm.downloads.toList(), key = { it.item.key }) { d ->
+                    DownloadRow(vm, d, Modifier.animateItem())
+                }
             }
         }
     }
 }
 
 @Composable
-fun DownloadRow(vm: AppVM, d: Download) {
+fun DownloadRow(vm: AppVM, d: Download, modifier: Modifier = Modifier) {
     val info = vm.dlInfo[d.item.key]
+    val progressDescription = if (info != null && info.total > 0L) {
+        stringResource(R.string.downloads_state_percent, info.percent)
+    } else {
+        stringResource(R.string.downloads_preparing)
+    }
     var confirmDelete by remember { mutableStateOf(false) }
-    if (confirmDelete) ConfirmDialog(
-        "Delete download?", "\"" + d.item.name + "\" will be removed from this phone.", "Delete",
+    if (confirmDelete) ConfirmDialog(stringResource(R.string.downloads_delete_confirm), "\"" + d.item.name + "\" will be removed from this phone.", "Delete",
         { vm.deleteDownload(d) }, { confirmDelete = false }
     )
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp)
+        modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(d.item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val status = info?.status ?: stringResource(R.string.downloads_preparing)
                 Text(
-                    info?.status ?: "Preparing…",
-                    fontSize = 12.sp,
-                    color = if (info?.failed == true) Color(0xFFFF6B6B) else MaterialTheme.colorScheme.onSurfaceVariant
+                    status,
+                    fontSize = MaterialTheme.typography.bodySmall.fontSize,
+                    color = if (info?.failed == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { stateDescription = status }
                 )
             }
             when {
-                info?.ready == true -> IconButton(onClick = { vm.playOffline(d) }) { Icon(Icons.Default.PlayArrow, "Play") }
-                info?.failed == true -> IconButton(onClick = { vm.download(d.item) }) { Icon(Icons.Default.Refresh, "Retry") }
+                info?.ready == true -> IconButton(onClick = { vm.playOffline(d) }) { Icon(Icons.Default.PlayArrow, stringResource(R.string.player_play)) }
+                info?.failed == true -> IconButton(onClick = { vm.download(d.item) }) { Icon(Icons.Default.Refresh, stringResource(R.string.common_retry)) }
                 info != null -> IconButton(onClick = { vm.download(d.item) }) {
-                    Icon(if (info.paused) Icons.Default.PlayArrow else Icons.Default.Pause, if (info.paused) "Resume" else "Pause")
+                    Icon(
+                        if (info.paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                        stringResource(if (info.paused) R.string.common_resume else R.string.common_pause)
+                    )
                 }
             }
-            IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, "Delete") }
+            IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, stringResource(R.string.common_delete)) }
         }
         if (info != null && !info.ready && !info.failed) {
             Spacer(Modifier.height(8.dp))
             if (info.total > 0L) {
-                LinearProgressIndicator(progress = { info.percent / 100f }, modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(
+                    progress = { info.percent / 100f },
+                    modifier = Modifier.fillMaxWidth().semantics {
+                        stateDescription = progressDescription
+                    }
+                )
             } else {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().semantics {
+                        stateDescription = progressDescription
+                    }
+                )
             }
             Text(
                 "${info.percent}% · ${fmtBytes(info.done)} / ${fmtBytes(info.total)}",
-                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)
+                fontSize = MaterialTheme.typography.labelSmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)
             )
         }
     }

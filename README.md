@@ -11,6 +11,18 @@ Lumore gives you a fast, good-looking interface for your own IPTV service — li
 series from Xtream Codes, a Stalker portal or an M3U/M3U8 playlist. Lumore does not provide, host
 or distribute any channels, movies or subscriptions.
 
+## What is new in 1.12.0
+
+- **Adaptive navigation** - wide windows use a navigation rail, and focusable catalog cards have a visible TV focus treatment.
+- **Improved browsing** - collapsible category search, pull-to-refresh, recently opened categories, loading skeletons, retryable errors and illustrated empty states.
+- **Accessibility and text scaling** - stronger content descriptions and tab semantics, a shared typography scale, and larger touch targets.
+- **Player gestures** - double-tap seeking, temporary 2× speed, brightness/volume swipes and an in-player live channel list. Existing D-pad and media-key controls remain.
+- **Appearance** - adjustable wallpaper dimming; this preference is included in new backups.
+- **Crash privacy** - the crash log stays local unless you explicitly choose Share crash report in Settings.
+- **Build maintenance** - Kotlin 2.x, Coil 3, CI/static analysis, a hand-curated baseline profile, and legacy phone/TV sources archived under `archive/`.
+
+Arabic/French translations, per-app language selection and RTL support were explicitly deferred.
+
 ## What is new in 1.11.0
 
 - **Safer PIN** - the adult PIN is stored hashed (PBKDF2), no longer in clear text, and 5 wrong tries in a row lock the prompt (30 s, doubling up to 1 h). Old PINs are upgraded automatically.
@@ -21,8 +33,8 @@ or distribute any channels, movies or subscriptions.
 - **Media controls** - a media session gives lock-screen, headset and Bluetooth controls and a proper media notification.
 - **Self-signed certificates** - optional Settings > Security switch for providers with a self-signed HTTPS certificate. The Stalker relay is never affected.
 - **Network safety** - text replies are capped at 32 MB; `file:` playlists can only be read from the app's own imported-playlist folder; deleting a source deletes its imported playlist file.
-- **Release builds** - R8 shrinking and resource shrinking, Gradle wrapper included, and a clear warning when a release is signed with the debug key.
-- **Repo** - added LICENSE, PRIVACY.md and CHANGELOG.md, more unit tests (PIN, backup crypto, URL/MAC helpers), and the old web app moved to `legacy/`.
+- **Release builds** - R8 shrinking and resource shrinking, Gradle wrapper included, and a clear warning for local builds without a release key.
+- **Repo** - added LICENSE, PRIVACY.md and CHANGELOG.md, more unit tests (PIN, backup crypto, URL/MAC helpers), and the old web app archived outside the Android module.
 
 ## What is new in 1.10.0
 
@@ -143,6 +155,7 @@ or distribute any channels, movies or subscriptions.
 
 **Data**
 - JSON backup/restore of sources, favorites, progress, history and settings, with optional password encryption.
+- Wallpaper dimming and user-initiated crash-log sharing.
 - Clear progress, favorites, search history or cached catalogs separately.
 - Everything stays on the device; no analytics, no accounts, no cloud.
 
@@ -152,7 +165,7 @@ or distribute any channels, movies or subscriptions.
 |---|---|
 | Android / Android TV app | Android 7.0 (API 24) and newer |
 | Samsung TV app | Tizen 5.0 and newer |
-| Old phone web app (`legacy/phone-web-app`) | Archived, no longer maintained or used by the Android app |
+| Legacy phone web app and source TV app (`archive/`) | Archived, not Android build inputs |
 
 ## Build
 
@@ -167,15 +180,13 @@ Requirements: JDK 17–21, Android SDK, Android Studio.
 
 The Android module uses:
 
-- Android Gradle Plugin 8.9.1, Gradle 8.11+
-- Kotlin 1.9.24, Compose Compiler 1.5.14
+- Android Gradle Plugin 8.12.0, Gradle 8.13
+- Kotlin 2.4.21 with the Kotlin Compose compiler plugin
 - `compileSdk` / `targetSdk` 36, `minSdk` 24
-- Jetpack Compose (BOM 2024.06.00), Media3/ExoPlayer 1.5.1, OkHttp 4.12, Coil 2.6
+- Jetpack Compose (BOM 2026.09.00), Media3/ExoPlayer 1.11.1, OkHttp 4.x, Coil 3
 
-If your machine only has the API 34 SDK installed, change `compileSdk`/`targetSdk` to `34` in
-`app/build.gradle.kts` (the app does not use any API newer than 34 at runtime).
-
-Release signing is driven by environment variables (without them the release APK is signed with the debug key and a warning is printed):
+Release signing is driven by environment variables for local builds. The GitHub main-branch release
+workflow requires a real keystore and refuses to sign a CI release with the Android debug key:
 
 ```bash
 export KEYSTORE_FILE=/path/to/release.p12

@@ -139,7 +139,7 @@ fun SplashScreen(onDone: () -> Unit) {
                     brush = Brush.horizontalGradient(
                         listOf(Color.White, Color(0xFFDCE7FF), Color.White)
                     ),
-                    fontSize = 42.sp,
+                    fontSize = MaterialTheme.typography.displayLarge.fontSize,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 8.sp
                 ),
@@ -167,7 +167,7 @@ fun SplashScreen(onDone: () -> Unit) {
             Text(
                 "DEVELOPED BY MEJRI02",
                 color = Color(0xFF9AA0AE),
-                fontSize = 11.sp,
+                fontSize = MaterialTheme.typography.labelSmall.fontSize,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 3.sp,
                 textAlign = TextAlign.Center,
@@ -189,7 +189,7 @@ fun SplashScreen(onDone: () -> Unit) {
             Text(
                 "IPTV PLAYER",
                 color = Color(0xFF565B68),
-                fontSize = 10.sp,
+                fontSize = MaterialTheme.typography.labelSmall.fontSize,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 4.sp
             )

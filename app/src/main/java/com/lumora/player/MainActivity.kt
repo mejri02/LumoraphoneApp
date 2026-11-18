@@ -1,5 +1,4 @@
 @file:OptIn(
-    androidx.media3.common.util.UnstableApi::class,
     androidx.compose.material3.ExperimentalMaterial3Api::class,
     androidx.compose.foundation.ExperimentalFoundationApi::class
 )
@@ -13,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -31,10 +31,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.border
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -56,11 +59,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
+import timber.log.Timber
 
 class MainActivity : ComponentActivity() {
     private val vm: AppVM by viewModels()
@@ -88,9 +97,10 @@ class MainActivity : ComponentActivity() {
         }
         val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            Timber.e(e, "Uncaught exception on thread %s", t.name)
             try {
                 java.io.File(filesDir, "crash.log").writeText(
-                    java.util.Date().toString() + " [" + t.name + "]\n" + android.util.Log.getStackTraceString(e)
+                    java.util.Date().toString() + " [" + t.name + "]\n" + e.stackTraceToString()
                 )
             } catch (_: Throwable) {
             }
@@ -112,8 +122,11 @@ class MainActivity : ComponentActivity() {
                 c.isAppearanceLightStatusBars = if (splash) false else spec.isLight
                 c.isAppearanceLightNavigationBars = if (splash) false else spec.isLight
             }
-            CompositionLocalProvider(LocalThemeSpec provides spec) {
-                MaterialTheme(colorScheme = spec.scheme, shapes = spec.shapes) {
+            CompositionLocalProvider(
+                LocalThemeSpec provides spec,
+                LocalWallpaperDimming provides vm.backgroundDimming / 100f
+            ) {
+                MaterialTheme(colorScheme = spec.scheme, shapes = spec.shapes, typography = LumoraTypography) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         Box(Modifier.fillMaxSize()) {
                             Root(vm)
@@ -159,6 +172,7 @@ class MainActivity : ComponentActivity() {
     }
 
     fun enterPip() {
+        if (Build.VERSION.SDK_INT < 26) return
         val p = pipParams() ?: return
         try {
             enterPictureInPictureMode(p)
@@ -167,6 +181,7 @@ class MainActivity : ComponentActivity() {
     }
 
     fun refreshPip() {
+        if (Build.VERSION.SDK_INT < 26) return
         val p = pipParams() ?: return
         try {
             setPictureInPictureParams(p)
@@ -222,9 +237,9 @@ fun TopBar(vm: AppVM, onRemote: () -> Unit, onCast: () -> Unit, onDownloads: () 
         BrandMark(size = 34.dp)
         Spacer(Modifier.weight(1f))
         val tv = TvLink.activeTv()
-        if (tv != null) IconButton(onClick = onRemote, modifier = Modifier.size(42.dp)) { Icon(Icons.Default.SettingsRemote, "Remote") }
-        IconButton(onClick = onDownloads, modifier = Modifier.size(42.dp)) { Icon(Icons.Default.Download, "Downloads") }
-        IconButton(onClick = onCast, modifier = Modifier.size(42.dp)) {
+        if (tv != null) IconButton(onClick = onRemote, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.SettingsRemote, stringResource(R.string.tv_remote)) }
+        IconButton(onClick = onDownloads, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Download, stringResource(R.string.settings_downloads)) }
+        IconButton(onClick = onCast, modifier = Modifier.size(48.dp)) {
             Box {
                 Icon(
                     Icons.Default.Cast, "Cast",
@@ -240,7 +255,7 @@ fun TopBar(vm: AppVM, onRemote: () -> Unit, onCast: () -> Unit, onDownloads: () 
                 )
             }
         }
-        IconButton(onClick = { vm.showSettings = true }, modifier = Modifier.size(42.dp)) { Icon(Icons.Default.Settings, "Settings") }
+        IconButton(onClick = { vm.showSettings = true }, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Settings, stringResource(R.string.settings_title)) }
     }
 }
 
@@ -254,18 +269,21 @@ fun TopTabs(selected: Int, items: List<Triple<String, ImageVector, Int>>, onSele
         items.forEach { (label, icon, i) ->
             val on = selected == i
             Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(LocalThemeSpec.current?.corner?.times(0.7f) ?: 12.dp))
+                Modifier.weight(1f).heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(LocalThemeSpec.current?.corner?.times(0.7f) ?: 12.dp))
                     .background(
                         if (on) Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary, accent2()))
                         else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
                     )
-                    .clickable { onSelect(i) }.padding(vertical = 8.dp),
+                    .clickable { onSelect(i) }
+                    .semantics { selected = on; role = Role.Tab }
+                    .padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(icon, null, tint = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    label, fontSize = 12.sp,
+                    label, fontSize = MaterialTheme.typography.bodySmall.fontSize,
                     color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal
                 )
@@ -277,6 +295,7 @@ fun TopTabs(selected: Int, items: List<Triple<String, ImageVector, Int>>, onSele
 @Composable
 fun Root(vm: AppVM) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var catalogKind by rememberSaveable { mutableStateOf("vod") }
     var castSheet by remember { mutableStateOf(false) }
     var remoteSheet by remember { mutableStateOf(false) }
     var form by remember { mutableStateOf<Source?>(null) }
@@ -292,9 +311,22 @@ fun Root(vm: AppVM) {
     @Suppress("UNUSED_VARIABLE") val ver = TvLink.version.intValue
 
     val layout = LocalThemeSpec.current?.layout ?: UiLayout.CLASSIC
+    val adaptiveWindow = androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2()
+    val context = LocalContext.current
+    val isTelevision = remember(context) {
+        val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager
+        uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+    }
+    val useNavigationRail = isTelevision ||
+        adaptiveWindow.windowSizeClass.isWidthAtLeastBreakpoint(
+            androidx.window.core.layout.WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND
+        )
     val navItems = listOf(
-        Triple("Home", Icons.Default.Home, 0), Triple("Catalog", Icons.Default.VideoLibrary, 1),
-        Triple("Favorites", Icons.Default.Star, 2), Triple("Search", Icons.Default.Search, 3)
+        Triple(stringResource(R.string.nav_home), Icons.Default.Home, 0),
+        Triple(stringResource(R.string.nav_catalog), Icons.Default.VideoLibrary, 1),
+        Triple(stringResource(R.string.nav_favorites), Icons.Default.Star, 2),
+        Triple(stringResource(R.string.nav_search), Icons.Default.Search, 3)
     )
     val act = LocalContext.current as? MainActivity
     LaunchedEffect(vm.playing, vm.isPlaying) {
@@ -309,6 +341,7 @@ fun Root(vm: AppVM) {
         return
     }
 
+    CompositionLocalProvider(LocalIsTelevision provides isTelevision) {
     Box(Modifier.fillMaxSize()) {
         val themed = LocalThemeSpec.current?.painted == true
         Scaffold(
@@ -317,15 +350,17 @@ fun Root(vm: AppVM) {
             topBar = {
                 Column {
                     TopBar(vm, onRemote = { remoteSheet = true }, onCast = { castSheet = true }, onDownloads = { vm.showDownloads = true })
-                    if (layout == UiLayout.CINEMA || layout == UiLayout.NEON) TopTabs(tab, navItems) { tab = it }
+                    if (!useNavigationRail && (layout == UiLayout.CINEMA || layout == UiLayout.NEON)) {
+                        TopTabs(tab, navItems) { tab = it }
+                    }
                 }
             },
             bottomBar = {
-                if (layout == UiLayout.CLASSIC || layout == UiLayout.GLASS) {
+                if (!useNavigationRail && (layout == UiLayout.CLASSIC || layout == UiLayout.GLASS)) {
                     NavigationBar(containerColor = if (themed) MaterialTheme.colorScheme.surface.copy(alpha = 0.92f) else MaterialTheme.colorScheme.surface) {
                         navItems.forEach { (label, icon, i) ->
                             NavigationBarItem(
-                                tab == i, { tab = i }, { Icon(icon, null) }, label = { Text(label, fontSize = 11.sp) },
+                                tab == i, { tab = i }, { Icon(icon, null) }, label = { Text(label, fontSize = MaterialTheme.typography.labelSmall.fontSize) },
                                 colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
                             )
                         }
@@ -333,12 +368,42 @@ fun Root(vm: AppVM) {
                 }
             }
         ) { pad ->
-            Box(Modifier.padding(pad).fillMaxSize()) {
-                when (tab) {
-                    0 -> HomeTab(vm, onSeeAll = { tab = 1 }, onFavorites = { tab = 2 }, onAddSource = { vm.showSettings = true })
-                    1 -> CatalogTab(vm)
-                    2 -> FavoritesTab(vm)
-                    3 -> SearchTab(vm)
+            Row(Modifier.padding(pad).fillMaxSize()) {
+                if (useNavigationRail) {
+                    NavigationRail(
+                        modifier = Modifier.focusGroup().restoreChildFocus(),
+                        containerColor = if (themed) MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+                        else MaterialTheme.colorScheme.surface
+                    ) {
+                        navItems.forEach { (label, icon, index) ->
+                            NavigationRailItem(
+                                selected = tab == index,
+                                onClick = { tab = index },
+                                icon = { Icon(icon, label) },
+                                label = { Text(label, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+                androidx.compose.animation.Crossfade(
+                    targetState = tab,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    label = "main-tab-transition"
+                ) { selectedTab ->
+                    Box(Modifier.fillMaxSize()) {
+                        when (selectedTab) {
+                            0 -> HomeTab(
+                                vm,
+                                onSeeAll = { tab = 1 },
+                                onFavorites = { tab = 2 },
+                                onAddSource = { vm.showSettings = true },
+                                onOpenCatalog = { kind -> catalogKind = kind; tab = 1 }
+                            )
+                            1 -> CatalogTab(vm, catalogKind)
+                            2 -> FavoritesTab(vm)
+                            3 -> SearchTab(vm)
+                        }
+                    }
                 }
             }
         }
@@ -355,6 +420,7 @@ fun Root(vm: AppVM) {
         val bottomPad = if (layout == UiLayout.CINEMA || layout == UiLayout.NEON) 14.dp else 80.dp
         if (vm.minimized && vm.playing != null) MiniPlayer(vm, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 8.dp, end = 8.dp, bottom = bottomPad))
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = bottomPad))
+    }
     }
 }
 
@@ -379,7 +445,7 @@ fun ItemActions(vm: AppVM, item: Item) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = close) { Text("Close") } }
+        confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.common_close)) } }
     )
 }
 
@@ -401,19 +467,20 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
         if (uri != null) vm.restoreFrom(uri)
     }
     BackHandler { vm.showSettings = false }
-    Column(Modifier.fillMaxSize().themeBackground().blockTouches().statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().themeBackground().blockTouches().statusBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.showSettings = false }) { Icon(Icons.Default.ArrowBack, "Back") }
-            Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            IconButton(onClick = { vm.showSettings = false }) { Icon(Icons.Default.ArrowBack, stringResource(R.string.common_back)) }
+            Text(stringResource(R.string.settings_title), fontSize = MaterialTheme.typography.titleLarge.fontSize, fontWeight = FontWeight.Bold)
         }
         LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().restoreChildFocus(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            item { SettingHeader(stringResource(R.string.settings_library_sources)) }
             item {
                 val active = vm.sources.firstOrNull { it.id == vm.activeSrc }
-                CollapseHeader("Sources", active?.let { it.name.ifBlank { it.url } } ?: "No source", sourcesOpen) { sourcesOpen = !sourcesOpen }
+                CollapseHeader(stringResource(R.string.settings_sources), active?.let { it.name.ifBlank { it.url } } ?: "No source", sourcesOpen) { sourcesOpen = !sourcesOpen }
             }
             if (sourcesOpen) items(vm.sources.toList()) { s ->
                 val on = s.id == vm.activeSrc
@@ -431,83 +498,117 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(s.name.ifBlank { s.url }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(s.type.uppercase() + (if (on) " · active" else ""), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (on) stringResource(R.string.source_tv_active, s.type.uppercase()) else s.type.uppercase(),
+                    fontSize = MaterialTheme.typography.bodySmall.fontSize,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                         if (on && s.type == "xtream") {
                             Text(
                                 vm.accountExpiry[expiryKey] ?: "Subscription info not loaded",
-                                fontSize = 12.sp,
+                                fontSize = MaterialTheme.typography.bodySmall.fontSize,
                                 color = if ((vm.accountExpiry[expiryKey] ?: "").startsWith("Expired")) Color(0xFFFF6B6B) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             vm.accountStatus[expiryKey]?.let { status ->
-                                Text("Status: $status", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stringResource(R.string.account_type_status, status), fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             vm.accountConn[expiryKey]?.takeIf { it.isNotBlank() }?.let { line ->
-                                Text(line, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(line, fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
-                    if (TvLink.paired() && !s.url.startsWith("file:")) IconButton(onClick = { vm.sendSourceToTv(s) }) { Icon(Icons.Default.Cast, "Send to TV") }
-                    IconButton(onClick = { onEdit(s) }) { Icon(Icons.Default.Edit, "Edit") }
+                    if (TvLink.paired() && !s.url.startsWith("file:")) IconButton(onClick = { vm.sendSourceToTv(s) }) { Icon(Icons.Default.Cast, stringResource(R.string.common_send_to_tv)) }
+                    IconButton(onClick = { onEdit(s) }) { Icon(Icons.Default.Edit, stringResource(R.string.common_edit)) }
                 }
             }
             if (sourcesOpen) item {
                 Button(
                     onClick = { onEdit(Source("s" + System.currentTimeMillis().toString(36), "", "xtream", "")) },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("+ Add source") }
+                ) { Text(stringResource(R.string.settings_add_source)) }
             }
             item {
-                CollapseHeader("Lists", "Saved on this phone · " + (if (vm.refreshHours == 0) "manual refresh" else "refresh every ${vm.refreshHours} h"), listsOpen) { listsOpen = !listsOpen }
+                CollapseHeader(
+                    stringResource(R.string.settings_lists),
+                    if (vm.refreshHours == 0) stringResource(R.string.settings_manual_refresh)
+                    else stringResource(R.string.settings_refresh_every, vm.refreshHours),
+                    listsOpen
+                ) { listsOpen = !listsOpen }
             }
             if (listsOpen) item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Refresh automatically", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.settings_refresh_automatically), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(listOf(0 to "Manual", 3 to "3 h", 6 to "6 h", 12 to "12 h", 24 to "24 h")) { (h, label) ->
+                        items(
+                            listOf(
+                                0 to stringResource(R.string.common_manual),
+                                3 to stringResource(R.string.common_hours, 3),
+                                6 to stringResource(R.string.common_hours, 6),
+                                12 to stringResource(R.string.common_hours, 12),
+                                24 to stringResource(R.string.common_hours, 24)
+                            )
+                        ) { (h, label) ->
                             FilterChip(vm.refreshHours == h, { vm.changeRefresh(h) }, { Text(label) })
                         }
                     }
                 }
             }
-            if (listsOpen) item { ActionRow("Update lists now", "Download channels, movies and series again") { vm.refreshAll() } }
+            if (listsOpen) item { ActionRow(stringResource(R.string.settings_update_lists), "Download channels, movies and series again") { vm.refreshAll() } }
             if (listsOpen) item {
-                ActionRow("Clear saved lists", "Frees space. Lists are downloaded again when needed") {
-                    pending = ConfirmReq("Clear saved lists?", "Channels, movies and series are downloaded again when you open them.", "Clear") { vm.clearCache() }
+                ActionRow(stringResource(R.string.settings_clear_lists), "Frees space. Lists are downloaded again when needed") {
+                    pending = ConfirmReq(stringResource(R.string.settings_clear_lists_confirm), "Channels, movies and series are downloaded again when you open them.", "Clear") { vm.clearCache() }
                 }
             }
             item {
-                CollapseHeader("Browsing", if (vm.sort == "az") "Categories A-Z" else "Categories by most items", browseOpen) { browseOpen = !browseOpen }
+                CollapseHeader(stringResource(R.string.settings_browsing), if (vm.sort == "az") "Categories A-Z" else "Categories by most items", browseOpen) { browseOpen = !browseOpen }
             }
             if (browseOpen) item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Sort categories", Modifier.weight(1f))
-                    FilterChip(vm.sort == "count", { vm.changeSort("count") }, { Text("Most items") })
+                    Text(stringResource(R.string.settings_sort_categories), Modifier.weight(1f))
+                    FilterChip(vm.sort == "count", { vm.changeSort("count") }, { Text(stringResource(R.string.settings_sort_most_items)) })
                     Spacer(Modifier.width(6.dp))
-                    FilterChip(vm.sort == "az", { vm.changeSort("az") }, { Text("A-Z") })
+                    FilterChip(vm.sort == "az", { vm.changeSort("az") }, { Text(stringResource(R.string.settings_sort_az)) })
                 }
             }
             if (browseOpen) item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Poster size", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.settings_poster_size), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(listOf(0 to "Compact", 1 to "Normal", 2 to "Large")) { (size, label) ->
+                        items(
+                            listOf(
+                                0 to stringResource(R.string.settings_compact),
+                                1 to stringResource(R.string.settings_normal),
+                                2 to stringResource(R.string.settings_large)
+                            )
+                        ) { (size, label) ->
                             FilterChip(vm.gridSize == size, { vm.changeGridSize(size) }, { Text(label) })
                         }
                     }
                 }
             }
             item {
-                CollapseHeader("Playback", (if (vm.resumeOn) "Resume on" else "Resume off") + " · " + (if (vm.castOn) "TV cast on" else "TV cast off"), playOpen) { playOpen = !playOpen }
+                CollapseHeader(
+                    stringResource(R.string.settings_playback),
+                    stringResource(if (vm.resumeOn) R.string.settings_resume_on else R.string.settings_resume_off) +
+                        " · " + stringResource(if (vm.castOn) R.string.settings_tv_cast_on else R.string.settings_tv_cast_off),
+                    playOpen
+                ) { playOpen = !playOpen }
             }
-            if (playOpen) item { SwitchRow("Resume where I stopped", vm.resumeOn) { v -> vm.setResume(v) } }
-            if (playOpen) item { SwitchRow("Play next episode automatically", vm.autoNext) { v -> vm.changeAutoNext(v) } }
-            if (playOpen) item { SwitchRow("Keep the screen on while playing", vm.keepOn) { v -> vm.changeKeepOn(v) } }
-            if (playOpen) item { SwitchRow("Play on TV when it is connected", vm.castOn) { v -> vm.changeCastOn(v) } }
+            if (playOpen) item { SwitchRow(stringResource(R.string.settings_resume_playback), vm.resumeOn) { v -> vm.setResume(v) } }
+            if (playOpen) item { SwitchRow(stringResource(R.string.settings_auto_next), vm.autoNext) { v -> vm.changeAutoNext(v) } }
+            if (playOpen) item { SwitchRow(stringResource(R.string.settings_keep_screen_on), vm.keepOn) { v -> vm.changeKeepOn(v) } }
+            if (playOpen) item { SwitchRow(stringResource(R.string.settings_play_on_tv), vm.castOn) { v -> vm.changeCastOn(v) } }
             if (playOpen) item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Video size in the player", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.settings_video_size), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(listOf("fit" to "Fit", "zoom" to "Zoom", "fill" to "Stretch")) { (mode, label) ->
+                        items(
+                            listOf(
+                                "fit" to stringResource(R.string.settings_fit),
+                                "zoom" to stringResource(R.string.settings_zoom),
+                                "fill" to stringResource(R.string.settings_stretch)
+                            )
+                        ) { (mode, label) ->
                             FilterChip(vm.aspectMode == mode, { vm.changeAspect(mode) }, { Text(label) })
                         }
                     }
@@ -515,7 +616,7 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
             }
             if (playOpen) item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Default playback speed", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.settings_speed), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(listOf(0.75f, 1f, 1.25f, 1.5f, 2f)) { v ->
                             FilterChip(vm.speed == v, { vm.changeSpeed(v) }, {
@@ -526,41 +627,62 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                 }
             }
             item {
-                CollapseHeader(
-                    "Advanced performance & customization",
+                CollapseHeader(stringResource(R.string.settings_advanced),
                     listOf(
-                        if (vm.smartDecoderOn) "decoder on" else "decoder off",
-                        if (vm.playlistEditorOn) "editor on" else "editor off"
+                        stringResource(if (vm.smartDecoderOn) R.string.settings_decoder_on else R.string.settings_decoder_off),
+                        stringResource(if (vm.playlistEditorOn) R.string.settings_editor_on else R.string.settings_editor_off)
                     ).joinToString(" · "),
                     advancedOpen
                 ) { advancedOpen = !advancedOpen }
             }
             if (advancedOpen) item {
-                SwitchRow("Smart hardware/software decoder selection", vm.smartDecoderOn) { vm.setSmartDecoder(it) }
+                SwitchRow(stringResource(R.string.settings_smart_decoder), vm.smartDecoderOn) { vm.setSmartDecoder(it) }
             }
             if (advancedOpen) item {
-                Text(
-                    "Uses the preferred decoder first and lets Media3 fall back when it cannot initialize. Per-category preferences are in Playlist editor.",
+                Text(stringResource(R.string.settings_decoder_description),
                     Modifier.padding(start = 4.dp, end = 4.dp),
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             if (advancedOpen) item {
-                SwitchRow("Enable playlist customization", vm.playlistEditorOn) { vm.setPlaylistEditor(it) }
+                SwitchRow(stringResource(R.string.settings_playlist_customization), vm.playlistEditorOn) { vm.setPlaylistEditor(it) }
             }
             if (advancedOpen && vm.playlistEditorOn) item {
                 OutlinedButton(onClick = { vm.showPlaylistEditor = true }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Edit, null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Open playlist editor")
+                    Text(stringResource(R.string.settings_open_playlist_editor))
                 }
             }
             if (advancedOpen && vm.playlistEditorOn) item {
-                SwitchRow("Combine favorites from all sources", vm.mergeFavoritesOn) { vm.setMergeFavorites(it) }
+                SwitchRow(stringResource(R.string.settings_merge_favorites), vm.mergeFavoritesOn) { vm.setMergeFavorites(it) }
+            }
+            item { SettingHeader(stringResource(R.string.settings_appearance)) }
+            item {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.settings_background_dimming), Modifier.weight(1f))
+                        Text(
+                            stringResource(R.string.settings_dimming_percent, vm.backgroundDimming),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Slider(
+                        value = vm.backgroundDimming.toFloat(),
+                        onValueChange = { vm.changeBackgroundDimming(it.toInt()) },
+                        valueRange = 0f..80f,
+                        steps = 7,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    )
+                }
             }
             item {
                 val cur = themeAt(vm.themeIdx, Color(vm.accentInt())).name
-                CollapseHeader("Themes", cur, themesOpen) { themesOpen = !themesOpen }
+                CollapseHeader(stringResource(R.string.settings_themes), cur, themesOpen) { themesOpen = !themesOpen }
             }
             if (themesOpen) item {
                 val accentColor = Color(vm.accentInt())
@@ -574,66 +696,69 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                     Text(current.name, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                     Text(
                         (if (current.tagline.isNotBlank()) current.tagline + " · " else "") + current.layoutLabel,
-                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text(
-                        "Themes also change the home-screen layout (Classic, Cinema, Glass or Neon). The accent color applies to the three base themes.",
-                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Text(stringResource(R.string.settings_theme_layout_description),
+                        fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
             if (themesOpen) item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Accent color", Modifier.weight(1f))
+                    Text(stringResource(R.string.settings_accent_color), Modifier.weight(1f))
                     vm.accents.forEachIndexed { i, c ->
                         Box(
-                            Modifier.padding(start = 8.dp).size(if (i == vm.accentIdx) 30.dp else 24.dp)
-                                .clip(CircleShape).background(Color(c)).clickable { vm.changeAccent(i) }
-                        )
+                            Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable { vm.changeAccent(i) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                Modifier.size(if (i == vm.accentIdx) 30.dp else 24.dp)
+                                    .clip(CircleShape).background(Color(c))
+                            )
+                        }
                     }
                 }
             }
-            item { SettingHeader("Security") }
-            item { SwitchRow("Accept self-signed certificates", vm.insecureTls) { v -> vm.changeInsecureTls(v) } }
-            item { Text("Only turn this on if your provider uses a self-signed or expired HTTPS certificate. It lowers protection against someone on your network reading or changing that traffic. The Stalker relay is never affected.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp) }
-            item { SettingHeader("Downloads (offline)") }
-            item { SwitchRow("Download only on Wi-Fi", vm.wifiOnly) { v -> vm.changeWifiOnly(v) } }
-            item { Text("Saves mobile data. A download waits (or pauses if the network drops) until Wi-Fi is back, then continues when you tap it.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp) }
+            item { SettingHeader(stringResource(R.string.settings_security)) }
+            item { SwitchRow(stringResource(R.string.settings_accept_self_signed), vm.insecureTls) { v -> vm.changeInsecureTls(v) } }
+            item { Text(stringResource(R.string.settings_self_signed_description), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = MaterialTheme.typography.bodyMedium.fontSize) }
             item {
                 ActionRow(
-                    "Open downloads",
-                    if (vm.downloads.isEmpty()) "Nothing downloaded yet" else "${vm.downloads.size} item(s) on this phone"
-                ) { vm.showSettings = false; vm.showDownloads = true }
-            }
-            item { SettingHeader("Parental control") }
-            item {
-                ActionRow(
-                    if (vm.pin.isEmpty()) "Set adult PIN" else "Change or remove adult PIN",
-                    "Adult categories ask for a 4-digit PIN"
+                    stringResource(if (vm.pin.isEmpty()) R.string.settings_set_pin else R.string.settings_change_pin),
+                    stringResource(R.string.settings_pin_hint)
                 ) { pinDialog = true }
             }
-            item { SettingHeader("Data") }
+            item { SettingHeader(stringResource(R.string.settings_downloads)) }
+            item { SwitchRow(stringResource(R.string.settings_wifi_only), vm.wifiOnly) { v -> vm.changeWifiOnly(v) } }
+            item { Text(stringResource(R.string.settings_wifi_only_description), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = MaterialTheme.typography.bodyMedium.fontSize) }
             item {
-                ActionRow("Clear continue watching", "Removes saved progress") {
-                    pending = ConfirmReq("Clear continue watching?", "Saved positions for this account will be removed.", "Clear") { vm.clearProgress() }
+                ActionRow(stringResource(R.string.settings_open_downloads),
+                    if (vm.downloads.isEmpty()) stringResource(R.string.settings_downloads_empty)
+                    else pluralStringResource(R.plurals.downloads_on_device, vm.downloads.size, vm.downloads.size)
+                ) { vm.showSettings = false; vm.showDownloads = true }
+            }
+            item { SettingHeader(stringResource(R.string.settings_data_backup)) }
+            item {
+                ActionRow(stringResource(R.string.settings_clear_continue), "Removes saved progress") {
+                    pending = ConfirmReq(stringResource(R.string.settings_clear_continue_confirm), "Saved positions for this account will be removed.", "Clear") { vm.clearProgress() }
                 }
             }
             item {
-                ActionRow("Clear favorites", "Removes all favorites") {
-                    pending = ConfirmReq("Clear favorites?", "All favorites of this account will be removed.", "Clear") { vm.clearFavs() }
+                ActionRow(stringResource(R.string.settings_clear_favorites), "Removes all favorites") {
+                    pending = ConfirmReq(stringResource(R.string.settings_clear_favorites_confirm), "All favorites of this account will be removed.", "Clear") { vm.clearFavs() }
                 }
             }
-            item { ActionRow("Clear search history", "Forgets your recent searches") { vm.clearRecentSearches() } }
-            item { SettingHeader("Backup") }
-            item { ActionRow("Export backup", "Save sources, favorites, progress and settings (password optional)") { exportAsk = true } }
+            item { ActionRow(stringResource(R.string.home_clear_search), "Forgets your recent searches") { vm.clearRecentSearches() } }
+            item { SettingHeader(stringResource(R.string.settings_backup)) }
+            item { ActionRow(stringResource(R.string.settings_export_backup), "Save sources, favorites, progress and settings (password optional)") { exportAsk = true } }
             item {
-                ActionRow("Restore backup", "Replace this phone's Lumora data with a backup file") {
-                    pending = ConfirmReq("Restore backup?", "Your current sources, favorites, progress and settings will be replaced by the backup file.", "Choose file") {
+                ActionRow(stringResource(R.string.settings_restore_backup), "Replace this phone's Lumora data with a backup file") {
+                    pending = ConfirmReq(stringResource(R.string.settings_restore_backup_confirm), "Your current sources, favorites, progress and settings will be replaced by the backup file.", "Choose file") {
                         importPicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
                     }
                 }
             }
-            item { SettingHeader("About") }
+            item { SettingHeader(stringResource(R.string.settings_about)) }
             item {
                 val ctx = LocalContext.current
                 val version = remember {
@@ -642,11 +767,10 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     BrandMark(size = 46.dp, subtitle = "IPTV PLAYER")
                     Spacer(Modifier.height(8.dp))
-                    Text("Lumore $version", fontWeight = FontWeight.SemiBold)
-                    Text("Designed & developed by Mejri02", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                    Text(
-                        "Your playlists and credentials stay on this device. No ads, no analytics.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
+                    Text(stringResource(R.string.settings_version, version), fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.brand_credit), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = MaterialTheme.typography.bodyMedium.fontSize)
+                    Text(stringResource(R.string.settings_privacy_summary),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = MaterialTheme.typography.bodySmall.fontSize,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         modifier = Modifier.padding(top = 6.dp, start = 12.dp, end = 12.dp)
                     )
@@ -655,12 +779,19 @@ fun SettingsScreen(vm: AppVM, onEdit: (Source) -> Unit) {
             item {
                 val ctx = LocalContext.current
                 val crash = remember { java.io.File(ctx.filesDir, "crash.log") }
-                if (crash.exists() && crash.length() > 0L) ActionRow("Share last crash report", "Send the error details to the developer") {
+                if (crash.exists() && crash.length() > 0L) ActionRow(stringResource(R.string.crash_share_last), stringResource(R.string.settings_share_crash_log_description)) {
                     try {
-                        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(Intent.EXTRA_SUBJECT, "Lumora crash report")
-                            .putExtra(Intent.EXTRA_TEXT, crash.readText().take(20_000))
-                        ctx.startActivity(Intent.createChooser(send, "Share crash report"))
+                        val crashUri = FileProvider.getUriForFile(
+                            ctx,
+                            "${ctx.packageName}.fileprovider",
+                            crash
+                        )
+                        val send = Intent(Intent.ACTION_SEND)
+                            .setType("text/plain")
+                            .putExtra(Intent.EXTRA_SUBJECT, ctx.getString(R.string.settings_share_crash_log_subject))
+                            .putExtra(Intent.EXTRA_STREAM, crashUri)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        ctx.startActivity(Intent.createChooser(send, ctx.getString(R.string.settings_share_crash_log_chooser)))
                     } catch (_: Exception) {
                         vm.toast("Could not open the share sheet")
                     }
@@ -700,11 +831,11 @@ fun BackupPasswordDialog(title: String, hint: String, label: String, onOk: (Stri
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(hint, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(hint, fontSize = MaterialTheme.typography.bodyMedium.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(
                     value = pw,
                     onValueChange = { pw = it },
-                    label = { Text("Password") },
+                    label = { Text(stringResource(R.string.common_password)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     visualTransformation = PasswordVisualTransformation()
@@ -712,7 +843,7 @@ fun BackupPasswordDialog(title: String, hint: String, label: String, onOk: (Stri
             }
         },
         confirmButton = { Button(onClick = { onOk(pw) }) { Text(label) } },
-        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.common_cancel)) } }
     )
 }
 
@@ -726,7 +857,7 @@ fun ConfirmDialog(title: String, text: String, label: String, onConfirm: () -> U
         title = { Text(title) },
         text = { Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant) },
         confirmButton = { TextButton(onClick = { onConfirm(); onDismiss() }) { Text(label, color = Color(0xFFFF6B6B)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } }
     )
 }
 
@@ -738,7 +869,12 @@ fun ThemeThumb(spec: ThemeSpec, selected: Boolean, onClick: () -> Unit) {
     val bg = spec.scheme.background
     val fill = spec.gradient?.let { Brush.linearGradient(it) }
         ?: Brush.linearGradient(listOf(bg, spec.scheme.surface))
-    Column(Modifier.width(84.dp).clickable { onClick() }, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        Modifier.width(84.dp).heightIn(min = 48.dp).clickable { onClick() }
+            .tvFocusRing(RoundedCornerShape(12.dp))
+            .semantics { selected = selected; role = Role.RadioButton; contentDescription = spec.name },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(0.62f).clip(shape).background(fill)
                 .border(3.dp, border, shape)
@@ -760,9 +896,9 @@ fun ThemeThumb(spec: ThemeSpec, selected: Boolean, onClick: () -> Unit) {
             }
         }
         Text(
-            spec.name, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            spec.name, fontSize = MaterialTheme.typography.labelSmall.fontSize, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp)
+            modifier = Modifier.fillMaxWidth().heightIn(min = 34.dp).padding(top = 4.dp)
         )
     }
 }
@@ -777,7 +913,7 @@ fun CollapseHeader(title: String, summary: String, open: Boolean, onToggle: () -
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-            if (summary.isNotBlank()) Text(summary, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (summary.isNotBlank()) Text(summary, fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
     }
@@ -785,7 +921,7 @@ fun CollapseHeader(title: String, summary: String, open: Boolean, onToggle: () -
 
 @Composable
 fun SettingHeader(t: String) {
-    Text(t, Modifier.padding(top = 14.dp, bottom = 2.dp), color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    Text(t, Modifier.padding(top = 14.dp, bottom = 2.dp), color = MaterialTheme.colorScheme.primary, fontSize = MaterialTheme.typography.bodyMedium.fontSize, fontWeight = FontWeight.SemiBold)
 }
 
 @Composable
@@ -806,7 +942,7 @@ fun ActionRow(title: String, sub: String, onClick: () -> Unit) {
             .clickable { onClick() }.padding(14.dp)
     ) {
         Text(title)
-        Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(sub, fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -824,7 +960,7 @@ fun PinDialog(vm: AppVM, close: () -> Unit) {
                 if (vm.pin.isNotEmpty()) OutlinedTextField(
                     value = cur,
                     onValueChange = { v -> if (v.length <= 4 && v.all { c -> c.isDigit() }) { cur = v; wrongCur = false } },
-                    label = { Text("Current PIN") },
+                    label = { Text(stringResource(R.string.pin_current)) },
                     singleLine = true,
                     isError = wrongCur,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -832,12 +968,12 @@ fun PinDialog(vm: AppVM, close: () -> Unit) {
                 )
                 if (wrongCur) Text(
                     vm.pinLockLeft().let { l -> if (l > 0) "Too many tries. Wait $l s" else "Wrong PIN" },
-                    color = Color(0xFFFF6B6B), fontSize = 13.sp
+                    color = Color(0xFFFF6B6B), fontSize = MaterialTheme.typography.bodyMedium.fontSize
                 )
                 OutlinedTextField(
                     value = p,
                     onValueChange = { v -> if (v.length <= 4 && v.all { c -> c.isDigit() }) p = v },
-                    label = { Text("New 4-digit PIN (empty removes it)") },
+                    label = { Text(stringResource(R.string.pin_new_hint)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     visualTransformation = PasswordVisualTransformation()
@@ -853,9 +989,9 @@ fun PinDialog(vm: AppVM, close: () -> Unit) {
                     vm.toast(if (p.isEmpty()) "PIN removed" else "PIN saved")
                     close()
                 }
-            }) { Text("Save") }
+            }) { Text(stringResource(R.string.common_save)) }
         },
-        dismissButton = { TextButton(onClick = close) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.common_cancel)) } }
     )
 }
 
@@ -865,10 +1001,10 @@ fun PinUnlock(vm: AppVM, onOk: () -> Unit, close: () -> Unit) {
     var wrong by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("Adult category") },
+        title = { Text(stringResource(R.string.pin_category_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Enter your PIN to open this category", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.pin_unlock_hint), fontSize = MaterialTheme.typography.bodyMedium.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(
                     value = p,
                     onValueChange = { v -> p = v.take(4) },
@@ -879,7 +1015,7 @@ fun PinUnlock(vm: AppVM, onOk: () -> Unit, close: () -> Unit) {
                 )
                 if (wrong) Text(
                     vm.pinLockLeft().let { l -> if (l > 0) "Too many tries. Wait $l s" else "Wrong PIN" },
-                    color = Color(0xFFFF6B6B), fontSize = 13.sp
+                    color = Color(0xFFFF6B6B), fontSize = MaterialTheme.typography.bodyMedium.fontSize
                 )
             }
         },
@@ -892,9 +1028,9 @@ fun PinUnlock(vm: AppVM, onOk: () -> Unit, close: () -> Unit) {
                     wrong = true
                     p = ""
                 }
-            }) { Text("Unlock") }
+            }) { Text(stringResource(R.string.common_unlock)) }
         },
-        dismissButton = { TextButton(onClick = close) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.common_cancel)) } }
     )
 }
 
@@ -951,38 +1087,38 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
                         Text(when (type) { "xtream" -> "Xtream Codes"; "stalker" -> "Stalker Portal"; else -> "M3U playlist URL" })
                     }
                     DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem(text = { Text("Xtream Codes") }, onClick = { type = "xtream"; menu = false })
-                        DropdownMenuItem(text = { Text("M3U playlist URL") }, onClick = { type = "m3u"; menu = false })
-                        DropdownMenuItem(text = { Text("Stalker Portal") }, onClick = {
+                        DropdownMenuItem(text = { Text(stringResource(R.string.source_xtream)) }, onClick = { type = "xtream"; menu = false })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.source_m3u)) }, onClick = { type = "m3u"; menu = false })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.source_stalker)) }, onClick = {
                             type = "stalker"; menu = false
                             if (mac.isBlank()) mac = Stalker.randomMac()
                         })
                     }
                 }
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.common_name)) }, singleLine = true)
                 OutlinedTextField(url, { url = it }, label = { Text(if (type == "m3u") "Playlist URL or file" else if (type == "stalker") "Portal URL" else "Server URL") }, singleLine = true)
                 if (type == "m3u") {
                     OutlinedButton(onClick = { filePicker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.FolderOpen, null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Import playlist file")
+                        Text(stringResource(R.string.source_import_file))
                     }
                 }
                 if (type == "stalker") {
-                    OutlinedTextField(mac, { mac = it }, label = { Text("MAC address") }, singleLine = true)
+                    OutlinedTextField(mac, { mac = it }, label = { Text(stringResource(R.string.source_mac_address)) }, singleLine = true)
                 }
                 if (type == "xtream") {
-                    OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true)
+                    OutlinedTextField(user, { user = it }, label = { Text(stringResource(R.string.source_username)) }, singleLine = true)
                     OutlinedTextField(
-                        pass, { pass = it }, label = { Text("Password") }, singleLine = true,
+                        pass, { pass = it }, label = { Text(stringResource(R.string.common_password)) }, singleLine = true,
                         visualTransformation = PasswordVisualTransformation()
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        FilterChip(format == "auto", { format = "auto" }, { Text("Auto") })
+                        FilterChip(format == "auto", { format = "auto" }, { Text(stringResource(R.string.source_auto_format)) })
                         Spacer(Modifier.width(6.dp))
-                        FilterChip(format == "m3u8", { format = "m3u8" }, { Text("HLS") })
+                        FilterChip(format == "m3u8", { format = "m3u8" }, { Text(stringResource(R.string.source_hls_format)) })
                         Spacer(Modifier.width(6.dp))
-                        FilterChip(format == "ts", { format = "ts" }, { Text("MPEG-TS") })
+                        FilterChip(format == "ts", { format = "ts" }, { Text(stringResource(R.string.source_mpeg_ts_format)) })
                     }
                 }
                 if (testing) CircularProgressIndicator(Modifier.size(22.dp))
@@ -990,7 +1126,7 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
                     Text(
                         result,
                         color = if (result == "Connection OK") Color(0xFF4ADE80) else Color(0xFFFF6B6B),
-                        fontSize = 13.sp
+                        fontSize = MaterialTheme.typography.bodyMedium.fontSize
                     )
                 }
             }
@@ -1004,7 +1140,7 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
                         testing = false
                         result = err ?: "Connection OK"
                     }
-                }) { Text("Test") }
+                }) { Text(stringResource(R.string.common_test)) }
                 Button(enabled = !testing, onClick = {
                     testing = true
                     result = ""
@@ -1023,13 +1159,12 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
         },
         dismissButton = {
             Row {
-                if (exists) TextButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, "Delete") }
-                TextButton(onClick = close) { Text("Cancel") }
+                if (exists) TextButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, stringResource(R.string.common_delete)) }
+                TextButton(onClick = close) { Text(stringResource(R.string.common_cancel)) }
             }
         }
     )
-    if (confirmDelete) ConfirmDialog(
-        "Delete this source?",
+    if (confirmDelete) ConfirmDialog(stringResource(R.string.source_delete_confirm),
         "Its saved lists, favorites and progress on this phone are removed too.",
         "Delete",
         { vm.deleteSource(start.id); close() },
@@ -1071,14 +1206,14 @@ fun CastSheet(vm: AppVM, close: () -> Unit) {
     }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("Lumora TV") },
+        title = { Text(stringResource(R.string.tv_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SwitchRow("Play on TV when it is connected", vm.castOn) { v -> vm.changeCastOn(v) }
+                SwitchRow(stringResource(R.string.settings_play_on_tv), vm.castOn) { v -> vm.changeCastOn(v) }
                 Text(
                     if (vm.castOn) "Movies and channels you open are sent to the TV."
                     else "Cast is off. Everything plays on this phone. You can still cast from the player.",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 tvs.forEach { t ->
                     Row(
@@ -1091,10 +1226,10 @@ fun CastSheet(vm: AppVM, close: () -> Unit) {
                             Text(t.name)
                             Text(
                                 (if (t.online) "Online" else "Offline") + " · " + t.label,
-                                fontSize = 11.sp, color = if (t.online) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant
+                                fontSize = MaterialTheme.typography.labelSmall.fontSize, color = if (t.online) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = { TvLink.remove(t.id) }) { Icon(Icons.Default.Delete, "Remove") }
+                        IconButton(onClick = { TvLink.remove(t.id) }) { Icon(Icons.Default.Delete, stringResource(R.string.common_remove)) }
                     }
                 }
                 Button(onClick = {
@@ -1106,20 +1241,20 @@ fun CastSheet(vm: AppVM, close: () -> Unit) {
                 }, Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.QrCodeScanner, null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Pair with QR code")
+                    Text(stringResource(R.string.tv_pair_qr))
                 }
-                Text("or enter the code manually", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(code, { code = it }, label = { Text("TV code") }, singleLine = true, placeholder = { Text("a3cc-db44-0851-2719") })
-                OutlinedTextField(nm, { nm = it }, label = { Text("TV name (optional)") }, singleLine = true)
+                Text(stringResource(R.string.tv_enter_code), fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(code, { code = it }, label = { Text(stringResource(R.string.tv_code)) }, singleLine = true, placeholder = { Text(stringResource(R.string.tv_code_placeholder)) })
+                OutlinedTextField(nm, { nm = it }, label = { Text(stringResource(R.string.tv_name_optional)) }, singleLine = true)
                 OutlinedButton(onClick = {
                     if (!linkAndVerify(code, nm)) vm.toast("Invalid TV code") else {
                         code = ""
                         nm = ""
                     }
-                }, Modifier.fillMaxWidth()) { Text("Link with TV code") }
+                }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.tv_link_code)) }
             }
         },
-        confirmButton = { TextButton(onClick = close) { Text("Close") } }
+        confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.common_close)) } }
     )
 }
 
@@ -1132,19 +1267,19 @@ fun RemoteSheet(close: () -> Unit) {
         title = { Text(if (tv == null) "Remote" else "Remote · " + tv.name) },
         text = {
             if (tv == null) {
-                Text("Link a TV first.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.tv_link_first), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 Column {
                     Text(
                         if (tv.online) "Online" else "TV is offline",
-                        fontSize = 12.sp, color = if (tv.online) Color(0xFF4ADE80) else Color(0xFFFBBF24)
+                        fontSize = MaterialTheme.typography.bodySmall.fontSize, color = if (tv.online) Color(0xFF4ADE80) else Color(0xFFFBBF24)
                     )
                     Spacer(Modifier.height(8.dp))
                     Remote(tv)
                 }
             }
         },
-        confirmButton = { TextButton(onClick = close) { Text("Close") } }
+        confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.common_close)) } }
     )
 }
 
@@ -1154,7 +1289,7 @@ fun Remote(tv: TvLink.TvView) {
     val st = tv.status
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         val title = st?.optString("title").orEmpty()
-        if (title.isNotEmpty()) Text("▶ $title", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (title.isNotEmpty()) Text("▶ $title", fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row { RB("▲") { key("up") } }
         Row { RB("◀") { key("left") }; RB("OK") { key("ok") }; RB("▶") { key("right") } }
         Row { RB("▼") { key("down") } }
@@ -1171,5 +1306,5 @@ fun RB(t: String, f: () -> Unit) {
         onClick = f, modifier = Modifier.padding(2.dp),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF26262B))
-    ) { Text(t, fontSize = 13.sp) }
+    ) { Text(t, fontSize = MaterialTheme.typography.bodyMedium.fontSize) }
 }

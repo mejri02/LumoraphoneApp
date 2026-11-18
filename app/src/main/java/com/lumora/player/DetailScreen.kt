@@ -2,9 +2,11 @@
 
 package com.lumora.player
 
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
+
 import android.app.Activity
 import android.content.pm.ActivityInfo
-import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
@@ -27,7 +29,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -38,18 +39,19 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 
 @Composable
 fun DetailScreen(vm: AppVM, item: Item) {
     val act = LocalContext.current as Activity
-    val land = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val screenW = LocalConfiguration.current.screenWidthDp.dp
+    val adaptiveInfo = androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2()
+    val expandedWindow = adaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(
+        androidx.window.core.layout.WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND
+    )
     val req = vm.playing
-    val full = req != null && (vm.full || land)
+    val full = req != null && vm.full
     val handler = remember { Handler(Looper.getMainLooper()) }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val playerH = screenW * 9f / 16f
 
     fun toggleFull() {
         if (full) {
@@ -87,9 +89,25 @@ fun DetailScreen(vm: AppVM, item: Item) {
         if (full) toggleFull() else if (req != null) vm.minimize() else vm.closeDetail()
     }
 
-    Box(Modifier.fillMaxSize().themeBackground().blockTouches()) {
+    BoxWithConstraints(Modifier.fillMaxSize().themeBackground().blockTouches()) {
+        val playerH = maxWidth * 9f / 16f
         if (vm.pip && req != null) {
             PlayerPane(vm, req, full = true, pip = true, onToggleFull = {}, onBack = {}, modifier = Modifier.fillMaxSize())
+        } else if (expandedWindow && req != null && !full) {
+            Row(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier.weight(1f).fillMaxHeight(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PlayerPane(
+                        vm, req, full = false, pip = false,
+                        onToggleFull = { toggleFull() },
+                        onBack = { vm.minimize() },
+                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                    )
+                }
+                DetailContent(vm, item, 0.dp, playing = true, modifier = Modifier.weight(1f))
+            }
         } else {
             if (!full) DetailContent(vm, item, if (req != null) statusTop + playerH else 0.dp, req != null)
             if (req != null) {
@@ -109,17 +127,23 @@ fun DetailScreen(vm: AppVM, item: Item) {
 @Composable
 private fun ActionCell(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: Color, modifier: Modifier, onClick: () -> Unit) {
     Column(
-        modifier.clickable { onClick() }.padding(vertical = 12.dp),
+        modifier.clickable { onClick() }.sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(icon, label, tint = tint, modifier = Modifier.size(24.dp))
         Spacer(Modifier.height(4.dp))
-        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, fontSize = MaterialTheme.typography.labelSmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun DetailContent(vm: AppVM, item: Item, topPad: Dp, playing: Boolean) {
+private fun DetailContent(
+    vm: AppVM,
+    item: Item,
+    topPad: Dp,
+    playing: Boolean,
+    modifier: Modifier = Modifier
+) {
     val primary = MaterialTheme.colorScheme.primary
     val meta = vm.meta
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -135,7 +159,7 @@ private fun DetailContent(vm: AppVM, item: Item, topPad: Dp, playing: Boolean) {
     val poster = meta?.poster?.ifBlank { null } ?: item.logo
     val shown = remember(vm.episodes, sel) { vm.episodes.filter { it.season == sel } }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = topPad, bottom = 28.dp + navBottom)) {
+    LazyColumn(modifier.fillMaxSize().restoreChildFocus(), contentPadding = PaddingValues(top = topPad, bottom = 28.dp + navBottom)) {
         // ---------- header ----------
         item {
             if (!playing) {
@@ -143,13 +167,13 @@ private fun DetailContent(vm: AppVM, item: Item, topPad: Dp, playing: Boolean) {
                     val back = meta?.backdrop?.ifBlank { null } ?: poster
                     if (back.startsWith("http")) {
                         AsyncImage(
-                            model = back, contentDescription = null, contentScale = ContentScale.Crop,
+                            model = back, contentDescription = item.name, contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxWidth().height(430.dp), alpha = 0.35f
                         )
                     }
                     Box(
                         Modifier.fillMaxWidth().height(430.dp)
-                            .background(Brush.verticalGradient(listOf(Color(0x66000000), MaterialTheme.colorScheme.background)))
+                            .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f), MaterialTheme.colorScheme.background)))
                     )
                     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
@@ -164,33 +188,33 @@ private fun DetailContent(vm: AppVM, item: Item, topPad: Dp, playing: Boolean) {
                                     modifier = Modifier.fillMaxSize().then(if (isLive) Modifier.padding(20.dp) else Modifier)
                                 )
                             } else {
-                                Text(item.name.take(2).uppercase(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                                Text(item.name.take(2).uppercase(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = MaterialTheme.typography.headlineLarge.fontSize, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                     Box(
-                        Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).size(42.dp).clip(CircleShape)
-                            .background(Color(0x99000000)).clickable { vm.closeDetail() },
+                        Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).size(48.dp).clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)).clickable { vm.closeDetail() },
                         contentAlignment = Alignment.Center
-                    ) { Icon(Icons.Default.Close, "Close", tint = Color.White) }
+                    ) { Icon(Icons.Default.Close, stringResource(R.string.common_close), tint = MaterialTheme.colorScheme.onSurface) }
                 }
             } else {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(60.dp).aspectRatio(if (isLive) 1f else 2f / 3f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
                         if (poster.startsWith("http")) AsyncImage(
-                            model = poster, contentDescription = null,
+                            model = poster, contentDescription = item.name,
                             contentScale = if (isLive) ContentScale.Fit else ContentScale.Crop, modifier = Modifier.fillMaxSize()
                         )
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(vm.playing?.title ?: item.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Text(vm.playing?.title ?: item.name, fontSize = MaterialTheme.typography.titleMedium.fontSize, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         MetaLine(item, meta)
                     }
                     Box(
-                        Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).clickable { vm.closeDetail() },
+                        Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).clickable { vm.closeDetail() },
                         contentAlignment = Alignment.Center
-                    ) { Icon(Icons.Default.Close, "Close", modifier = Modifier.size(20.dp)) }
+                    ) { Icon(Icons.Default.Close, stringResource(R.string.common_close), modifier = Modifier.size(20.dp)) }
                 }
             }
         }
@@ -199,11 +223,11 @@ private fun DetailContent(vm: AppVM, item: Item, topPad: Dp, playing: Boolean) {
         if (!playing) item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (item.group.isNotBlank()) Text(
-                    item.group, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    item.group, fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 6.dp)
                 )
                 Spacer(Modifier.height(10.dp))
-                Text(item.name, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, lineHeight = 30.sp)
+                Text(item.name, fontSize = MaterialTheme.typography.headlineSmall.fontSize, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, lineHeight = MaterialTheme.typography.titleLarge.lineHeight)
                 Spacer(Modifier.height(6.dp))
                 MetaLine(item, meta, center = true)
             }
@@ -231,12 +255,12 @@ private fun DetailContent(vm: AppVM, item: Item, topPad: Dp, playing: Boolean) {
                         contentAlignment = Alignment.Center
                     ) {
                         if (isSeries && vm.episodesLoading) {
-                            CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+                            CircularProgressIndicator(Modifier.size(22.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
                         } else {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(28.dp))
+                                Icon(Icons.Default.PlayArrow, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(28.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                Text(label, color = MaterialTheme.colorScheme.onPrimary, fontSize = MaterialTheme.typography.titleMedium.fontSize, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -246,7 +270,7 @@ private fun DetailContent(vm: AppVM, item: Item, topPad: Dp, playing: Boolean) {
                     val fav = vm.isFav(item)
                     ActionCell(
                         if (fav) Icons.Default.Star else Icons.Default.StarBorder, if (fav) "Saved" else "Favorite",
-                        if (fav) Color(0xFFFBBF24) else MaterialTheme.colorScheme.onSurface, Modifier.weight(1f)
+                        if (fav) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface, Modifier.weight(1f)
                     ) { vm.toggleFav(item) }
                     ActionCell(Icons.Default.Cast, "Cast to TV", if (TvLink.paired()) primary else MaterialTheme.colorScheme.onSurface, Modifier.weight(1f)) {
                         vm.castItem(item)
@@ -268,7 +292,7 @@ private fun DetailContent(vm: AppVM, item: Item, topPad: Dp, playing: Boolean) {
                                 d.failed -> "Retry"
                                 else -> "${d.percent}%"
                             },
-                            if (d?.ready == true) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurface, Modifier.weight(1f)
+                            if (d?.ready == true) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface, Modifier.weight(1f)
                         ) { vm.download(item) }
                     }
                 }
@@ -280,16 +304,16 @@ private fun DetailContent(vm: AppVM, item: Item, topPad: Dp, playing: Boolean) {
         if (plot.isNotBlank()) item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
                 Text(
-                    plot, fontSize = 14.sp, lineHeight = 21.sp, color = MaterialTheme.colorScheme.onSurface,
+                    plot, fontSize = MaterialTheme.typography.bodyMedium.fontSize, lineHeight = MaterialTheme.typography.bodyLarge.lineHeight, color = MaterialTheme.colorScheme.onSurface,
                     maxLines = if (moreText) 50 else 4, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clickable { moreText = !moreText }
                 )
                 if (!meta?.cast.isNullOrBlank()) Text(
-                    "Cast: " + meta!!.cast, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = if (moreText) 6 else 2,
+                    "Cast: " + meta!!.cast, fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = if (moreText) 6 else 2,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp)
                 )
                 if (!meta?.director.isNullOrBlank()) Text(
-                    "Director: " + meta!!.director, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                    "Director: " + meta!!.director, fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)
                 )
             }
@@ -298,14 +322,14 @@ private fun DetailContent(vm: AppVM, item: Item, topPad: Dp, playing: Boolean) {
         // ---------- series: seasons + episodes ----------
         if (isSeries) {
             if (vm.episodesLoading) item {
-                Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                DetailLoadingSkeleton()
             } else if (vm.episodes.isEmpty()) item {
-                Text("No episodes found", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.detail_no_episodes), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 item {
                     Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Episodes", fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Text("${vm.episodes.size} total", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.detail_episodes), fontSize = MaterialTheme.typography.titleLarge.fontSize, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text(pluralStringResource(R.plurals.episode_count, vm.episodes.size, vm.episodes.size), fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 if (seasons.size > 1) item {
@@ -313,7 +337,7 @@ private fun DetailContent(vm: AppVM, item: Item, topPad: Dp, playing: Boolean) {
                         items(seasons) { sn ->
                             val on = sn == sel
                             Text(
-                                "Season $sn", fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                                "Season $sn", fontSize = MaterialTheme.typography.bodyMedium.fontSize, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.clip(RoundedCornerShape(20.dp))
                                     .background(if (on) primary else MaterialTheme.colorScheme.surfaceVariant)
@@ -330,7 +354,7 @@ private fun DetailContent(vm: AppVM, item: Item, topPad: Dp, playing: Boolean) {
         if (isLive && vm.playList.size > 1) {
             item {
                 Text(
-                    "More in " + item.group, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    "More in " + item.group, fontSize = MaterialTheme.typography.titleMedium.fontSize, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp)
                 )
             }
@@ -343,8 +367,8 @@ private fun DetailContent(vm: AppVM, item: Item, topPad: Dp, playing: Boolean) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                        if (c.logo.startsWith("http")) AsyncImage(model = c.logo, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(5.dp))
-                        else Text(c.name.take(2).uppercase(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        if (c.logo.startsWith("http")) AsyncImage(model = c.logo, contentDescription = c.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(5.dp))
+                        else Text(c.name.take(2).uppercase(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = MaterialTheme.typography.bodyMedium.fontSize, fontWeight = FontWeight.Bold)
                     }
                     Spacer(Modifier.width(12.dp))
                     Text(c.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (cur) FontWeight.SemiBold else FontWeight.Normal)
@@ -366,7 +390,7 @@ private fun MetaLine(item: Item, meta: Meta?, center: Boolean = false) {
     if (item.kind == "live") parts.add("Live")
     if (parts.isEmpty()) return
     Text(
-        parts.joinToString("  ·  "), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        parts.joinToString("  ·  "), fontSize = MaterialTheme.typography.bodyMedium.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
         textAlign = if (center) TextAlign.Center else TextAlign.Start, modifier = Modifier.padding(top = 4.dp)
     )
 }
@@ -387,21 +411,21 @@ private fun EpisodeRow(vm: AppVM, serie: Item, e: Item, current: Boolean) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(11.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-            if (e.logo.startsWith("http")) AsyncImage(model = e.logo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            Box(Modifier.fillMaxSize().background(Color(0x40000000)), contentAlignment = Alignment.Center) {
-                Icon(if (current) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(28.dp))
+            if (e.logo.startsWith("http")) AsyncImage(model = e.logo, contentDescription = e.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.25f)), contentAlignment = Alignment.Center) {
+                Icon(if (current) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(28.dp))
             }
             if (frac > 0f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(frac).height(3.dp).background(primary))
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                "EPISODE ${e.num}" + (if (current) "  ·  NOW PLAYING" else ""), fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                "EPISODE ${e.num}" + (if (current) "  ·  NOW PLAYING" else ""), fontSize = MaterialTheme.typography.labelSmall.fontSize, fontWeight = FontWeight.Bold,
                 color = primary, letterSpacing = 0.6.sp
             )
-            Text(e.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            Text(e.name, fontSize = MaterialTheme.typography.bodyMedium.fontSize, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
             val sub = e.info.ifBlank { e.plot }
-            if (sub.isNotBlank()) Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            if (sub.isNotBlank()) Text(sub, fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
         IconButton(onClick = {
             val ready = offlineFile
@@ -413,11 +437,11 @@ private fun EpisodeRow(vm: AppVM, serie: Item, e: Item, current: Boolean) {
             }
         }) {
             when {
-                dl?.ready == true -> Icon(Icons.Default.PlayArrow, "Play offline", tint = Color(0xFF10B981))
-                dl?.failed == true -> Icon(Icons.Default.Refresh, "Retry download", tint = Color(0xFFE5484D))
-                dl?.paused == true -> Icon(Icons.Default.PlayArrow, "Resume download", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                dl != null -> Text("${dl.percent}%", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else -> Icon(Icons.Default.Download, "Download", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                dl?.ready == true -> Icon(Icons.Default.PlayArrow, stringResource(R.string.downloads_state_ready), tint = MaterialTheme.colorScheme.tertiary)
+                dl?.failed == true -> Icon(Icons.Default.Refresh, stringResource(R.string.downloads_retry), tint = MaterialTheme.colorScheme.error)
+                dl?.paused == true -> Icon(Icons.Default.PlayArrow, stringResource(R.string.downloads_resume), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                dl != null -> Text("${dl.percent}%", fontSize = MaterialTheme.typography.labelSmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else -> Icon(Icons.Default.Download, stringResource(R.string.common_download), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
