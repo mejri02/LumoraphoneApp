@@ -42,6 +42,7 @@
 - Added `AppModule` bindings for the existing `Net` OkHttp client, `Store`, `CatalogCache`, and `TvLink` singletons.
 - Annotated `MainActivity`, `PlaybackService`, and `DownloadService` with `@AndroidEntryPoint`.
 - Annotated `AppVM` with `@HiltViewModel` without changing its constructor signature or behavior.
+- CI found Hilt 2.58's bundled metadata reader stopped at Kotlin metadata 2.3; added the official Kotlin 2.4 metadata KSP override (`kotlin-metadata-jvm:2.4.0`).
 
 ### Next
 

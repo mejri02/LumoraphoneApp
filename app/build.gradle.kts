@@ -133,6 +133,9 @@ dependencies {
 
     implementation("com.google.dagger:hilt-android:$hiltVersion")
     ksp("com.google.dagger:hilt-compiler:$hiltVersion")
+    // Hilt 2.58's processor needs the Kotlin 2.4 metadata reader when compiling
+    // sources produced by Kotlin 2.4.21.
+    ksp("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.0")
     implementation("androidx.hilt:hilt-navigation-compose:1.3.0")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("com.jakewharton.timber:timber:5.0.1")
