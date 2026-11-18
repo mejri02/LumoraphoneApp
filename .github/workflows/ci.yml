@@ -45,14 +45,12 @@ jobs:
           gradle-version: '8.11.1'
 
       - name: Build, test, and lint
-        run: gradle assembleDebug testDebugUnitTest lintDebug --no-daemon
-
-      - name: Upload lint reports on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: lint-reports
-          path: |
-            app/build/reports/lint-results-debug.html
-            app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
-          if-no-files-found: warn
+        run: |
+          set +e
+          gradle assembleDebug testDebugUnitTest lintDebug --no-daemon
+          result=$?
+          report="app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
+          if [ -f "$report" ]; then
+            cat "$report"
+          fi
+          exit "$result"
