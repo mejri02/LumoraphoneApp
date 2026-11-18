@@ -6,6 +6,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,7 +38,7 @@ class PlayerController @Inject constructor(
     private val context: Context
 ) {
     private var mediaSession: MediaSession? = null
-    private val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val controllerScope = CoroutineScope(SupervisorJob() + controllerDispatcher())
     private var sleepJob: Job? = null
     private val _state = MutableStateFlow(PlayerControllerState())
     val state: StateFlow<PlayerControllerState> = _state.asStateFlow()
@@ -98,4 +100,11 @@ class PlayerController @Inject constructor(
         mediaSession = null
         _state.value = PlayerControllerState()
     }
+
+    private fun controllerDispatcher(): CoroutineDispatcher =
+        runCatching {
+            val main = Dispatchers.Main.immediate
+            main.isDispatchNeeded(EmptyCoroutineContext)
+            main
+        }.getOrDefault(Dispatchers.Default)
 }

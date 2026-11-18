@@ -4,8 +4,8 @@
 
 - Repository: `/root/me/repo`, branch: `improvements`.
 - Current work: Phase 7c, repository/controller boundaries around the existing AppVM.
-- Latest pushed commit: `406b600` (`Move catalog and download work into repositories`).
-- Latest CI run: [44387232784](https://github.com/mejri02/LumoraphoneApp/actions/runs/44387232784), green; `assembleDebug` and `testDebugUnitTest` passed.
+- Latest pushed commit: `261e33f` (`Move sleep timer into player controller`).
+- Latest CI run: [44393817387](https://github.com/mejri02/LumoraphoneApp/actions/runs/44393817387), failed only in `PlayerControllerTest.controllerStartsDetachedAndCanBeReleased`; `assembleDebug` passed. The JVM dispatcher fallback fix is prepared for the next push.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -64,7 +64,7 @@
 
 ### Next
 
-- Review the Phase 7c boundary diff, commit and push once to `improvements`, then wait for the normal CI build.
+- The JVM-only `Dispatchers.Main` initialization failure in `PlayerController` is fixed locally. Main-source ktlint and Detekt pass; the targeted unit test cannot run locally because AAPT2 is x86-64 on this AArch64 host. Commit and push once to `improvements`, then wait for the normal CI build.
 - If green, continue extracting detailed player construction and playback error policy from AppVM before starting Phase 7d.
 
 ## Local verification limitation
