@@ -38,12 +38,16 @@ class MainActivity : ComponentActivity() {
     /** Pause / close buttons inside the picture-in-picture window. */
     private val pipReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
+            if (!Store.ready.value) return
+            val appVm = vmOrNull() ?: return
             when (i?.getStringExtra("cmd")) {
-                "toggle" -> vm.togglePlay()
-                "close" -> vm.closeDetail()
+                "toggle" -> appVm.togglePlay()
+                "close" -> appVm.closeDetail()
             }
         }
     }
+
+    private fun vmOrNull(): AppVM? = if (Store.ready.value) vm else null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,35 +71,35 @@ class MainActivity : ComponentActivity() {
             }
             prevHandler?.uncaughtException(t, e)
         }
-        Store.init(applicationContext)
-        CatalogCache.init(applicationContext)
-        TvLink.init()
         ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(PIP_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
         setContent {
-            val accent = Color(vm.accentInt())
-            val spec = themeAt(vm.themeIdx, accent)
-            var splash by rememberSaveable { mutableStateOf(true) }
+            val storeReady by Store.ready.collectAsState()
+            val appVm = if (storeReady) vm else null
+            val accent = Color(appVm?.accentInt() ?: 0xFFE5173F.toInt())
+            val spec = themeAt(appVm?.themeIdx ?: 0, accent)
+            var splashDone by rememberSaveable { mutableStateOf(false) }
             // Status/navigation bar icons must follow the theme brightness, not the system setting.
-            // During the dark splash every icon stays light.
+            // During the dark splash every icon stays light, including while Store is loading.
             val view = LocalView.current
             SideEffect {
                 val c = WindowCompat.getInsetsController(window, view)
-                c.isAppearanceLightStatusBars = if (splash) false else spec.isLight
-                c.isAppearanceLightNavigationBars = if (splash) false else spec.isLight
+                val splashVisible = !storeReady || !splashDone
+                c.isAppearanceLightStatusBars = if (splashVisible) false else spec.isLight
+                c.isAppearanceLightNavigationBars = if (splashVisible) false else spec.isLight
             }
             CompositionLocalProvider(
                 LocalThemeSpec provides spec,
-                LocalWallpaperDimming provides vm.backgroundDimming / 100f
+                LocalWallpaperDimming provides (appVm?.backgroundDimming ?: 40) / 100f
             ) {
                 MaterialTheme(colorScheme = spec.scheme, shapes = spec.shapes, typography = LumoraTypography) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         Box(Modifier.fillMaxSize()) {
-                            Root(vm)
+                            appVm?.let { Root(it) }
                             androidx.compose.animation.AnimatedVisibility(
-                                visible = splash,
+                                visible = !storeReady || !splashDone,
                                 exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(380))
                             ) {
-                                SplashScreen { splash = false }
+                                SplashScreen { splashDone = true }
                             }
                         }
                     }
@@ -114,11 +118,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        TvLink.resume()
+        if (Store.ready.value) TvLink.resume()
     }
 
     /** Android 13+ hides the "playing" notification unless allowed; ask once, the first time a video starts. */
     fun askNotificationPermissionOnce() {
+        if (!Store.ready.value) return
         if (Build.VERSION.SDK_INT < 33 || Store.getBool("askedNotif", false)) return
         Store.putBool("askedNotif", true)
         if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -126,10 +131,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // Intent delivery can race Application/Store startup on a cold launch. There is currently
+        // no intent-specific action to process, but do not touch the ViewModel before readiness.
+        if (!Store.ready.value) return
+        setIntent(intent)
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // Android 12+ enters picture-in-picture on its own (see pipParams); older versions are handled here.
-        if (vm.playing != null && Build.VERSION.SDK_INT in 26..30) enterPip()
+        val appVm = vmOrNull() ?: return
+        if (appVm.playing != null && Build.VERSION.SDK_INT in 26..30) enterPip()
     }
 
     fun enterPip() {
@@ -152,7 +166,8 @@ class MainActivity : ComponentActivity() {
 
     private fun pipParams(): PictureInPictureParams? {
         if (Build.VERSION.SDK_INT < 26) return null
-        val playing = vm.isPlaying
+        val appVm = vmOrNull() ?: return null
+        val playing = appVm.isPlaying
         val pauseIcon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
         val actions = listOf(
             android.app.RemoteAction(
@@ -173,13 +188,18 @@ class MainActivity : ComponentActivity() {
             )
         )
         val b = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).setActions(actions)
-        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(vm.playing != null)
+        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(appVm.playing != null)
         return b.build()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        vm.pip = isInPictureInPictureMode
+        vmOrNull()?.pip = isInPictureInPictureMode
+    }
+
+    override fun onStop() {
+        if (Store.ready.value) Store.flushBlocking()
+        super.onStop()
     }
 
     companion object {

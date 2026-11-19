@@ -1,9 +1,33 @@
 # Bug audit
 
 This audit covers the navigation/player refactor against `origin/main` and the
-regressions reported from the latest debug APK.
+regressions reported from the latest test build.
 
 ## Fixed
+
+### Store startup blocked the main thread
+
+- **Description:** Cold start synchronously waited for DataStore and synchronous persistence before
+  the first screen could be composed.
+- **Cause:** `Store.init()` and `persistNow()` used `runBlocking`; MainActivity also initialized
+  the Store after the activity had already been created.
+- **Fix:** Store initialization now starts from `Application.onCreate` and performs DataStore,
+  fallback, and legacy selection on an IO scope. `Store.ready` is exposed as a `StateFlow`, and
+  the splash remains visible until readiness before the Hilt ViewModel is created. Normal writes
+  are queued; the activity performs a blocking flush only on stop. The DataStore → fallback →
+  legacy chain is preserved and legacy preferences are never deleted.
+- **Status:** fixed
+
+### Detail and utility screens applied the status-bar inset twice
+
+- **Description:** Portrait detail/player layouts could show an extra gap above the player or
+  header content.
+- **Cause:** Scaffold supplied the top inset while detail and utility screens also applied their
+  own status-bar padding.
+- **Fix:** Non-base destinations use Scaffold horizontal/bottom insets only. Detail, downloads,
+  settings, and playlist-editor screens each own their status-bar padding exactly once; the
+  detail player/header uses the same rule in portrait, tablet, and fullscreen layouts.
+- **Status:** fixed
 
 ### Fullscreen live-channel switching recreated the player
 
@@ -81,6 +105,13 @@ regressions reported from the latest debug APK.
 - **Status:** fixed
 
 ## Not fixed / requires manual verification
+
+### Orientation, cutout, PiP, and back-stack device checks
+
+- **Description:** The orientation helper and stable player composition are covered by source review
+  and JVM tests, but physical rotation, sensor landscape-left/right, cutout rendering, PiP, and
+  Android TV focus still require an Android device or emulator.
+- **Status:** manual verification required
 
 ### Device-only playback and layout checks
 

@@ -10,17 +10,30 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import okio.Path.Companion.toOkioPath
 import timber.log.Timber
 
 @HiltAndroidApp
 class LumoraApp : Application(), SingletonImageLoader.Factory {
+    private val startupScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.DEBUG) Timber.plant(Timber.DebugTree())
+        // Store.init only schedules startup here; DataStore, fallback reads, and migration continue
+        // off the main thread. Anything that depends on Store waits for ready below.
         Store.init(this)
         CatalogCache.init(this)
-        TvLink.init()
-        if (BuildConfig.DEBUG) Timber.plant(Timber.DebugTree())
+        startupScope.launch {
+            Store.ready.filter { it }.first()
+            TvLink.init()
+        }
     }
 
     override fun newImageLoader(context: Context): ImageLoader =

@@ -5,12 +5,10 @@
 
 package com.lumora.player
 
-import android.app.Activity
 import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
 import android.content.pm.PackageManager
-import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,9 +34,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.navigation.NavDestination
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -203,7 +198,7 @@ fun Root(vm: AppVM) {
     var remoteSheet by remember { mutableStateOf(false) }
     val snack = remember { SnackbarHostState() }
     val context = LocalContext.current
-    val activity = context as? MainActivity
+    val activity = context.findActivity() as? MainActivity
 
     val isHome = destination.isRoute<HomeRoute>()
     val isCatalog = destination.isRoute<CatalogRoute>()
@@ -253,9 +248,7 @@ fun Root(vm: AppVM) {
             SearchRoute -> navController.navigate(SearchRoute) { launchSingleTop = true }
             PlayerRoute -> {
                 vm.full = true
-                if (activity?.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
-                    activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                }
+                activity?.lockFullscreenOrientation()
                 // A playing detail screen presents fullscreen in place. Only use the legacy
                 // standalone route when there is no detail destination to keep stable.
                 if (!destination.isRoute<DetailRoute>() && !destination.isRoute<PlayerRoute>()) {
@@ -366,6 +359,12 @@ fun Root(vm: AppVM) {
                 },
                 contentWindowInsets = if (fullscreenPlayer) {
                     WindowInsets(0, 0, 0, 0)
+                } else if (!isBaseScreen) {
+                    // Detail/other routes handle the status bar themselves (DetailScreen adds statusTop),
+                    // so the Scaffold must not add the top inset a second time.
+                    ScaffoldDefaults.contentWindowInsets.only(
+                        WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+                    )
                 } else {
                     ScaffoldDefaults.contentWindowInsets
                 },
@@ -486,10 +485,7 @@ fun Root(vm: AppVM) {
                                         // destination, which would dispose the current
                                         // PlayerView and reattach the ExoPlayer surface.
                                         vm.full = true
-                                        if (activity?.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
-                                            activity?.requestedOrientation =
-                                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                        }
+                                        activity?.lockFullscreenOrientation()
                                     }
                                 )
                             } else {
@@ -531,38 +527,24 @@ fun Root(vm: AppVM) {
                         }
                         composable<PlayerRoute> {
                             val request = vm.playing
-                            val activity = LocalContext.current as? Activity
+                            val activity = LocalContext.current.findActivity()
 
                             fun exitPlayer() {
                                 vm.full = false
-                                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                activity?.restorePortraitOrientation()
                                 navController.popBackStack()
                             }
 
                             LaunchedEffect(Unit) {
                                 vm.full = true
-                                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                activity?.lockFullscreenOrientation()
                             }
                             DisposableEffect(Unit) {
-                                val window = activity?.window
-                                val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-                                if (window != null) {
-                                    WindowCompat.setDecorFitsSystemWindows(window, false)
-                                }
-                                controller?.systemBarsBehavior =
-                                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                                controller?.hide(WindowInsetsCompat.Type.systemBars())
-                                if (window != null && android.os.Build.VERSION.SDK_INT >= 28) {
-                                    window.attributes = window.attributes.apply {
-                                        layoutInDisplayCutoutMode =
-                                            android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                                    }
-                                }
+                                val immersive = activity?.let { ImmersiveState(it) }
+                                immersive?.enter()
                                 onDispose {
-                                    controller?.show(WindowInsetsCompat.Type.systemBars())
-                                    if (!vm.full) {
-                                        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                    }
+                                    immersive?.exit()
+                                    if (!vm.full) activity?.restorePortraitOrientation()
                                 }
                             }
                             BackHandler(enabled = request != null) { exitPlayer() }
