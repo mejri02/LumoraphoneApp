@@ -120,6 +120,7 @@ dependencies {
 
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.room:room-ktx:$roomVersion")
+    implementation("androidx.room:room-paging:$roomVersion")
     ksp("androidx.room:room-compiler:$roomVersion")
     implementation("androidx.paging:paging-runtime:3.5.3")
     implementation("androidx.paging:paging-compose:3.5.3")

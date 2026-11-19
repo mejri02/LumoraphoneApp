@@ -5,8 +5,8 @@
 - Repository: `/root/me/repo`, branch: `improvements`.
 - Current work: Phase 7d, Room-backed catalog storage and Paging migration.
 - Latest pushed commit: `0e30749` (`Fix player gesture compile errors`).
-- Latest CI run: [44444221567](https://github.com/mejri02/LumoraphoneApp/actions/runs/44444221567), green; `assembleDebug` and `testDebugUnitTest` passed.
-- Latest debug APK run: [44444221634](https://github.com/mejri02/LumoraphoneApp/actions/runs/44444221634), green; `Lumora-debug.apk` was published to the `debug` GitHub Release.
+- Latest CI run: [44447313160](https://github.com/mejri02/LumoraphoneApp/actions/runs/44447313160), failed at KSP because Room Paging support was not on the runtime classpath.
+- Latest debug APK run: [44447313155](https://github.com/mejri02/LumoraphoneApp/actions/runs/44447313155), failed at the same KSP dependency check.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -75,6 +75,7 @@
 - Added `RoomCatalogStorage` behind the existing `CatalogStorage` interface so current AppVM behavior remains unchanged while reads/writes move to Room.
 - Added the one-version TSV migration path: copy old TSV data to `catalog-fallback`, import it into Room, then remove the primary TSV files only after successful import.
 - Kept TSV fallback reads/writes when Room is empty or unavailable, and added Robolectric/in-memory Room tests for round trips, category counts, and FTS search.
+- Added the matching `androidx.room:room-paging:2.8.5` dependency required by Room’s Paging source generation.
 
 ### Half done
 
@@ -90,4 +91,4 @@
 - Local `ANDROID_HOME=/root/android-sdk ANDROID_SDK_ROOT=/root/android-sdk ./gradlew :app:kspDebugKotlin` was attempted for Phase 7b. It also stopped at `:app:processDebugResources`: the SDK's AAPT2 binary is x86-64 and cannot start on this `aarch64` host; no local compile or unit-test pass is claimed.
 - Do not claim a local Android build/test pass unless a new attempt actually succeeds.
 - Local verification for the current 7c changes: Android unit tests could not run because AAPT2 in `/root/android-sdk` is x86-64 while this host is AArch64. `:app:detekt` and `:app:runKtlintCheckOverMainSourceSet` were rerun successfully; the existing test-source ktlint task reports pre-existing style findings.
-- Latest local verification: `detekt` completed with zero findings. `testDebugUnitTest` and `kspDebugKotlin` could not reach source compilation because AAPT2/R.jar failed on this AArch64 host. GitHub CI is required for Room/KSP verification.
+- Latest local verification: `detekt` completed with zero findings. `testDebugUnitTest` and `kspDebugKotlin` could not reach source compilation because AAPT2/R.jar failed on this AArch64 host. GitHub CI found the missing Room Paging dependency; the fix is pending CI.
