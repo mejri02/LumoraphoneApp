@@ -70,7 +70,7 @@ fun DetailScreen(
     DisposableEffect(full) {
         val w = act.window
         val c = WindowCompat.getInsetsController(w, w.decorView)
-        val previousBackground = w.background
+        val previousBackground = w.decorView.background
         val previousCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 28) {
             w.attributes.layoutInDisplayCutoutMode
         } else {
