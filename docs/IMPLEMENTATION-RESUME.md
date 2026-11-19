@@ -4,9 +4,9 @@
 
 - Repository: `/root/me/repo`, branch: `improvements`.
 - Current work: Phase 7d, Room-backed catalog storage and Paging migration.
-- Latest pushed commit: `0e30749` (`Fix player gesture compile errors`).
-- Latest CI run: [44449520068](https://github.com/mejri02/LumoraphoneApp/actions/runs/44449520068), failed at Kotlin compilation because the `catch` branch of `Cache.readFile` also needed an explicit return. That fix is in the working tree and must be verified by the next push.
-- Latest debug APK run: [44449520046](https://github.com/mejri02/LumoraphoneApp/actions/runs/44449520046), failed at the same Kotlin compilation error.
+- Latest pushed commit: `6b419fb` (`Return cached catalog errors explicitly`).
+- Latest CI run: [44450297849](https://github.com/mejri02/LumoraphoneApp/actions/runs/44450297849), green after the catalog compilation fixes.
+- Latest debug APK run: [44450297758](https://github.com/mejri02/LumoraphoneApp/actions/runs/44450297758), green and published `Lumora-debug.apk` to the `debug` GitHub Release.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -79,11 +79,11 @@
 
 ### Half done
 
-- Catalog grids and search still consume the existing AppVM list state; the next 7d commit must wire `CatalogPaging` into those screens without changing hidden-category, renamed-channel, adult-lock, or protocol behavior.
+- Catalog category grids and global search are being switched to `CatalogPaging` when a valid Room snapshot is available. The existing AppVM list path remains the fallback for legacy storage, custom playlist filtering/renames, adult-lock filtering, and category text search.
 
 ### Next
 
-- Run CI for the Room storage commit. If green, integrate Paging into catalog/search UI and add the migration/fallback verification before closing 7d. Do not start 7e until 7d is complete.
+- Compile and test the Paging UI integration, add migration/fallback verification, then close 7d. Do not start 7e until 7d is complete.
 
 ## Local verification limitation
 
@@ -91,4 +91,4 @@
 - Local `ANDROID_HOME=/root/android-sdk ANDROID_SDK_ROOT=/root/android-sdk ./gradlew :app:kspDebugKotlin` was attempted for Phase 7b. It also stopped at `:app:processDebugResources`: the SDK's AAPT2 binary is x86-64 and cannot start on this `aarch64` host; no local compile or unit-test pass is claimed.
 - Do not claim a local Android build/test pass unless a new attempt actually succeeds.
 - Local verification for the current 7c changes: Android unit tests could not run because AAPT2 in `/root/android-sdk` is x86-64 while this host is AArch64. `:app:detekt` and `:app:runKtlintCheckOverMainSourceSet` were rerun successfully; the existing test-source ktlint task reports pre-existing style findings.
-- Latest local verification: `detekt` completed with zero findings. The local `:app:compileDebugKotlin` attempt could not reach Kotlin source compilation because AAPT2 failed on this AArch64 host. GitHub CI identified the source error above; the fix is pending CI verification.
+- Latest local verification: `detekt` completed with zero findings. The local `:app:compileDebugKotlin` attempt could not reach Kotlin source compilation because AAPT2 failed on this AArch64 host. GitHub CI is the compiler for the current Paging UI changes.

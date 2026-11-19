@@ -41,9 +41,12 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.paging.LoadState
+import androidx.paging.compose.collectAsLazyPagingItems
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
@@ -448,6 +451,8 @@ fun CatalogTab(vm: AppVM, requestedKind: String = "vod", onSelectKind: (String) 
 @Composable
 fun CategoryScreen(vm: AppVM, ref: GroupRef, onBack: () -> Unit = { vm.openGroup = null }) {
     BackHandler { onBack() }
+    val source = vm.src()
+    LaunchedEffect(source?.id, ref.kind) { vm.load(ref.kind) }
     val all = vm.visibleItems(ref.kind)
     var q by remember(ref) { mutableStateOf("") }
     var channelSort by rememberSaveable(ref.kind, ref.name) { mutableStateOf("name") }
@@ -462,6 +467,24 @@ fun CategoryScreen(vm: AppVM, ref: GroupRef, onBack: () -> Unit = { vm.openGroup
     val unlocked = vm.unlocked
     val pin = vm.pin
     val query = debouncedQuery.trim()
+    val roomReady by produceState<Boolean?>(null, source?.id, source?.url, ref.kind) {
+        value = source?.let { vm.hasCatalogSnapshot(it, ref.kind) }
+    }
+    val pagingEnabled = roomReady == true &&
+        query.isBlank() &&
+        !vm.hasCatalogCustomization() &&
+        !favoritesOnly &&
+        (pin.isEmpty() || unlocked) &&
+        (ref.kind != "live" || channelSort == "name")
+    val pagingFlow = remember(source?.id, source?.url, ref, pagingEnabled, channelSort, vm.itemSort) {
+        if (pagingEnabled && source != null) {
+            val sort = if (ref.kind == "live") "name" else vm.itemSort
+            vm.catalogPaging(source, ref.kind, sort, ref.name)
+        } else {
+            emptyFlow()
+        }
+    }
+    val pagedItems = pagingFlow.collectAsLazyPagingItems()
     val filtered by produceState(
         initialValue = CategoryItems(),
         all,
@@ -533,7 +556,19 @@ fun CategoryScreen(vm: AppVM, ref: GroupRef, onBack: () -> Unit = { vm.openGroup
         } else {
             SortPills(vm)
         }
-        if (!filtered.ready) {
+        if (pagingEnabled) {
+            when {
+                pagedItems.loadState.refresh is LoadState.Loading && pagedItems.itemCount == 0 ->
+                    PosterGridLoadingSkeleton(Modifier.weight(1f))
+                pagedItems.itemCount == 0 && pagedItems.loadState.refresh is LoadState.NotLoading ->
+                    EmptyState(
+                        if (favoritesOnly) stringResource(R.string.home_no_favorites) else stringResource(R.string.home_no_results),
+                        if (favoritesOnly) stringResource(R.string.home_favorites_hint) else stringResource(R.string.home_try_another_word),
+                        illustration = if (favoritesOnly) R.drawable.empty_favorites else R.drawable.empty_results
+                    )
+                else -> PagingPosterGrid(vm, pagedItems, Modifier.weight(1f))
+            }
+        } else if (!filtered.ready) {
             PosterGridLoadingSkeleton(Modifier.weight(1f))
         } else if (filtered.items.isEmpty()) {
             val error = vm.catalogErrors[ref.kind].orEmpty()
@@ -588,6 +623,10 @@ fun SearchTab(vm: AppVM) {
     val navigator = LocalAppNavigator.current
     var q by remember { mutableStateOf("") }
     LaunchedEffect(vm.activeSrc) { listOf("live", "vod", "series").forEach { vm.load(it) } }
+    val source = vm.src()
+    val roomSearchReady by produceState<Boolean?>(null, source?.id, source?.url) {
+        value = source?.let { vm.hasCatalogSnapshots(it, listOf("live", "vod", "series")) }
+    }
     val live = vm.visibleItems("live")
     val vod = vm.visibleItems("vod")
     val ser = vm.visibleItems("series")
@@ -622,6 +661,10 @@ fun SearchTab(vm: AppVM) {
     val res = remember(found, tab, limit) {
         (if (tab == "all") (found["vod"].orEmpty() + found["series"].orEmpty() + found["live"].orEmpty()) else found[tab].orEmpty()).distinctBy { it.key }.take(limit)
     }
+    val usePagingSearch = roomSearchReady == true &&
+        dq.trim().length >= 2 &&
+        !vm.hasCatalogCustomization() &&
+        (vm.pin.isEmpty() || vm.unlocked)
     Column(Modifier.fillMaxSize().imePadding()) {
         OutlinedTextField(
             q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), singleLine = true,
@@ -647,7 +690,9 @@ fun SearchTab(vm: AppVM) {
             }
         }
         if (q.trim().length < 2) EmptyState(stringResource(R.string.home_search_everything), "Type at least 2 letters")
-        else {
+        else if (usePagingSearch && source != null) {
+            PagingSearchResults(vm, source, dq, tab, { tab = it }, navigator)
+        } else {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 tabs.forEach { (k, label, n) ->
                     val sel = tab == k
@@ -686,6 +731,127 @@ fun SearchTab(vm: AppVM) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PagingSearchResults(
+    vm: AppVM,
+    source: Source,
+    query: String,
+    selectedTab: String,
+    onTabSelected: (String) -> Unit,
+    navigator: AppNavigator
+) {
+    val live = vm.catalogSearchPaging(source, "live", query).collectAsLazyPagingItems()
+    val vod = vm.catalogSearchPaging(source, "vod", query).collectAsLazyPagingItems()
+    val series = vm.catalogSearchPaging(source, "series", query).collectAsLazyPagingItems()
+    val tabs = buildList {
+        add(Triple("all", "All", vod.itemCount + series.itemCount + live.itemCount))
+        add(Triple("vod", "Movies", vod.itemCount))
+        add(Triple("series", "Series", series.itemCount))
+        if (live.itemCount > 0) add(Triple("live", "Live", live.itemCount))
+    }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        tabs.forEach { (kind, label, count) ->
+            val selected = selectedTab == kind
+            Column(
+                Modifier.heightIn(min = 48.dp).clickable { onTabSelected(kind) }
+                    .semantics { this.selected = selected; role = Role.Tab }
+                    .padding(vertical = 8.dp)
+            ) {
+                Text(
+                    "$label ($count)",
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
+                )
+                Box(
+                    Modifier.padding(top = 4.dp).height(3.dp).fillMaxWidth()
+                        .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                )
+            }
+        }
+    }
+    val selectedItems = when (selectedTab) {
+        "vod" -> vod
+        "series" -> series
+        "live" -> live
+        else -> null
+    }
+    if (selectedItems != null) {
+        if (selectedItems.itemCount == 0 && selectedItems.loadState.refresh is LoadState.Loading) {
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else if (selectedItems.itemCount == 0) {
+            EmptyState(
+                stringResource(R.string.home_no_results),
+                stringResource(R.string.home_try_another_word),
+                illustration = R.drawable.empty_results
+            )
+        } else {
+            PagingSearchList(vm, selectedItems, Modifier.weight(1f), navigator)
+        }
+    } else {
+        val total = vod.itemCount + series.itemCount + live.itemCount
+        if (total == 0 && listOf(vod, series, live).all { it.loadState.refresh is LoadState.Loading }) {
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else if (total == 0) {
+            EmptyState(
+                stringResource(R.string.home_no_results),
+                stringResource(R.string.home_try_another_word),
+                illustration = R.drawable.empty_results
+            )
+        } else {
+            val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            LazyColumn(
+                Modifier.fillMaxWidth().weight(1f).restoreChildFocus(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + nav),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(vod.itemCount, key = { index -> vod.peek(index)?.key ?: "vod-$index" }) { index ->
+                    vod[index]?.let { item ->
+                        SearchRow(vm, item, Modifier.animateItem()) { navigator.openItem(item, false) }
+                    }
+                }
+                items(series.itemCount, key = { index -> series.peek(index)?.key ?: "series-$index" }) { index ->
+                    series[index]?.let { item ->
+                        SearchRow(vm, item, Modifier.animateItem()) { navigator.openItem(item, false) }
+                    }
+                }
+                items(live.itemCount, key = { index -> live.peek(index)?.key ?: "live-$index" }) { index ->
+                    live[index]?.let { item ->
+                        SearchRow(vm, item, Modifier.animateItem()) { navigator.openItem(item, false) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PagingSearchList(
+    vm: AppVM,
+    items: androidx.paging.compose.LazyPagingItems<Item>,
+    modifier: Modifier,
+    navigator: AppNavigator
+) {
+    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    LazyColumn(
+        modifier.fillMaxWidth().restoreChildFocus(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + nav),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        items(items.itemCount, key = { index -> items.peek(index)?.key ?: "search-$index" }) { index ->
+            items[index]?.let { item ->
+                SearchRow(vm, item, Modifier.animateItem()) { navigator.openItem(item, false) }
             }
         }
     }

@@ -5,6 +5,8 @@ package com.lumora.player
 import android.app.Application
 import androidx.annotation.StringRes
 import android.net.Uri
+import androidx.paging.PagingData
+import androidx.paging.map
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -21,8 +23,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -58,7 +62,8 @@ class AppVM @Inject constructor(
     private val catalogRepository: CatalogRepository,
     private val libraryRepository: LibraryRepository,
     private val downloadsRepository: DownloadsRepository,
-    private val playerController: PlayerController
+    private val playerController: PlayerController,
+    private val catalogPagingSource: CatalogPaging
 ) : AndroidViewModel(app) {
     val uiState: AppUiStateFlow = combine(
         settingsRepository.state,
@@ -292,6 +297,29 @@ class AppVM @Inject constructor(
         visibleItemsCache[kind] = VisibleItemsCache(raw, activeSrc, customizationVersion, enabled, result)
         return result
     }
+
+    fun catalogPaging(
+        source: Source,
+        kind: String,
+        sort: String = itemSort,
+        groupName: String = ""
+    ): Flow<PagingData<Item>> =
+        catalogPagingSource.items(source, kind, sort, groupName).map { page ->
+            page.map(::displayItem)
+        }
+
+    fun catalogSearchPaging(source: Source, kind: String, query: String): Flow<PagingData<Item>> =
+        catalogPagingSource.search(source, kind, query).map { page ->
+            page.map(::displayItem)
+        }
+
+    suspend fun hasCatalogSnapshot(source: Source, kind: String): Boolean =
+        runCatching { catalogPagingSource.hasSnapshot(source, kind) }.getOrDefault(false)
+
+    suspend fun hasCatalogSnapshots(source: Source, kinds: List<String>): Boolean =
+        kinds.all { hasCatalogSnapshot(source, it) }
+
+    fun hasCatalogCustomization(): Boolean = playlistEditorOn
 
     /** The Favorites screen can optionally combine the independent lists from all saved sources. */
     fun favoriteItems(): List<Item> {

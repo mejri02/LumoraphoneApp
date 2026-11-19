@@ -100,10 +100,32 @@ interface CatalogDao {
         """
         SELECT * FROM catalog_items
         WHERE sourceKey = :sourceKey AND kind = :kind
-        ORDER BY normalizedName COLLATE NOCASE
+        ORDER BY
+            CASE WHEN :sort = 'latest' THEN added END DESC,
+            CASE WHEN :sort = 'oldest' THEN added END ASC,
+            CASE WHEN :sort = 'rating' THEN rating END DESC,
+            normalizedName COLLATE NOCASE
         """
     )
-    fun pagingItems(sourceKey: String, kind: String): PagingSource<Int, CatalogItemEntity>
+    fun pagingItems(sourceKey: String, kind: String, sort: String): PagingSource<Int, CatalogItemEntity>
+
+    @Query(
+        """
+        SELECT * FROM catalog_items
+        WHERE sourceKey = :sourceKey AND kind = :kind AND groupName = :groupName
+        ORDER BY
+            CASE WHEN :sort = 'latest' THEN added END DESC,
+            CASE WHEN :sort = 'oldest' THEN added END ASC,
+            CASE WHEN :sort = 'rating' THEN rating END DESC,
+            normalizedName COLLATE NOCASE
+        """
+    )
+    fun pagingItemsByGroup(
+        sourceKey: String,
+        kind: String,
+        groupName: String,
+        sort: String
+    ): PagingSource<Int, CatalogItemEntity>
 
     @Query(
         """

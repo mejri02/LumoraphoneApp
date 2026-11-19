@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.paging.compose.LazyPagingItems
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -487,6 +488,50 @@ fun PosterGrid(
                 item = item,
                 modifier = Modifier.animateItem(),
                 progress = if (prog != null && prog.dur > 0) (prog.pos.toFloat() / prog.dur.toFloat()).coerceIn(0f, 1f) else -1f,
+                fav = vm.isFav(item),
+                dl = vm.dlInfo[item.key],
+                onClick = { navigator.openItem(item, true) },
+                onLong = { vm.actionItem = item }
+            )
+        }
+    }
+}
+
+@Composable
+fun PagingPosterGrid(
+    vm: AppVM,
+    items: LazyPagingItems<Item>,
+    modifier: Modifier = Modifier
+) {
+    val navigator = LocalAppNavigator.current
+    val minTile = when (vm.gridSize) {
+        0 -> 86.dp
+        2 -> 132.dp
+        else -> 104.dp
+    }
+    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val progressByKey = remember(vm.progress.toList()) { vm.progress.associateBy { it.item.key } }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minTile),
+        modifier = modifier.fillMaxSize().restoreChildFocus(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 20.dp + nav),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        items(
+            count = items.itemCount,
+            key = { index -> items.peek(index)?.key ?: "paging-placeholder-$index" }
+        ) { index ->
+            val item = items[index] ?: return@items
+            val prog = progressByKey[item.key]
+            PosterCard(
+                item = item,
+                modifier = Modifier.animateItem(),
+                progress = if (prog != null && prog.dur > 0) {
+                    (prog.pos.toFloat() / prog.dur.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    -1f
+                },
                 fav = vm.isFav(item),
                 dl = vm.dlInfo[item.key],
                 onClick = { navigator.openItem(item, true) },
