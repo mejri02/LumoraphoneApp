@@ -3,7 +3,7 @@ name: Android CI
 on:
   push:
     branches:
-      - improvements
+      - main
   pull_request:
   workflow_dispatch:
 
@@ -52,8 +52,6 @@ jobs:
     name: Lint, detekt, and ktlint
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
 
     steps:
       - name: Checkout source
