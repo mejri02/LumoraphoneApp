@@ -57,8 +57,11 @@ class PlayerController @Inject constructor(
     private val controllerScope = CoroutineScope(SupervisorJob() + controllerDispatcher())
     private var sleepJob: Job? = null
     private var liveWatchJob: Job? = null
+    private var videoWatchJob: Job? = null
     private var liveAutoRetryCount = 0
     private var playbackRetries = 0
+    private val softwareForced = mutableSetOf<String>()
+    private var liveFormatFallbackUsed = false
     private val _state = MutableStateFlow(PlayerControllerState())
     val state: StateFlow<PlayerControllerState> = _state.asStateFlow()
 
@@ -73,12 +76,14 @@ class PlayerController @Inject constructor(
     fun release(player: ExoPlayer? = null) {
         liveWatchJob?.cancel()
         liveWatchJob = null
+        videoWatchJob?.cancel()
+        videoWatchJob = null
         releaseSession()
         player?.release()
         PlaybackService.stop(context)
     }
 
-    fun buildPlayer(req: PlayReq, softwareForced: Boolean, smartDecoderOn: Boolean, speed: Float): ExoPlayer {
+    fun buildPlayer(req: PlayReq, smartDecoderOn: Boolean, speed: Float): ExoPlayer {
         val http = if (req.kind == "live") Net.clientFor(20) else Net.client
         val target = splitStreamHeaders(req.url)
         val httpFactory = OkHttpDataSource.Factory(http)
@@ -87,7 +92,7 @@ class PlayerController @Inject constructor(
         if (extraHeaders.isNotEmpty()) httpFactory.setDefaultRequestProperties(extraHeaders)
         val dataSource = DefaultDataSource.Factory(context, httpFactory)
         val mode = when {
-            softwareForced -> "software"
+            softwareForced.contains(req.url) -> "software"
             smartDecoderOn && req.kind == "live" -> {
                 Store.decoderMode(req.src?.id.orEmpty(), req.item?.group.orEmpty())
             }
@@ -202,6 +207,62 @@ class PlayerController @Inject constructor(
 
     fun resetLiveAutoRetryCount() {
         liveAutoRetryCount = 0
+    }
+
+    fun resetLiveFormatFallback() {
+        liveFormatFallbackUsed = false
+    }
+
+    fun alternateLiveRequest(request: PlayReq, item: Item?, source: Source?): PlayReq? {
+        if (liveFormatFallbackUsed || request.kind != "live" || item == null || source?.type != "xtream") {
+            return null
+        }
+        val alternate = Xtream.alternateLive(source, item)
+        if (alternate.isBlank()) return null
+        liveFormatFallbackUsed = true
+        return request.copy(url = alternate)
+    }
+
+    fun watchVideoFreeze(
+        player: ExoPlayer,
+        url: String,
+        isCurrent: () -> Boolean,
+        onFrozen: (Long) -> Unit
+    ) {
+        videoWatchJob?.cancel()
+        videoWatchJob = controllerScope.launch {
+            var lastFrames = -1
+            var frozenSince = 0L
+            var saved = false
+            while (isCurrent()) {
+                delay(1000L)
+                if (!isCurrent()) break
+                if (!player.isPlaying || !player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
+                    lastFrames = -1
+                    frozenSince = 0L
+                    continue
+                }
+                val counters = player.videoDecoderCounters ?: continue
+                counters.ensureUpdated()
+                val frames = counters.renderedOutputBufferCount
+                val now = System.currentTimeMillis()
+                if (lastFrames < 0 || frames - lastFrames > 2) {
+                    if (lastFrames >= 0 && softwareForced.contains(url) && !saved) {
+                        rememberSoftwareMime(player)
+                        saved = true
+                    }
+                    lastFrames = frames
+                    frozenSince = now
+                    continue
+                }
+                if (frozenSince == 0L) frozenSince = now
+                if (now - frozenSince >= 3000L) {
+                    if (!softwareForced.add(url)) break
+                    onFrozen(player.currentPosition)
+                    break
+                }
+            }
+        }
     }
 
     fun watchLiveStall(
@@ -320,6 +381,16 @@ class PlayerController @Inject constructor(
             main.isDispatchNeeded(EmptyCoroutineContext)
             main
         }.getOrDefault(Dispatchers.Default)
+
+    private fun rememberSoftwareMime(player: ExoPlayer) {
+        val mime = player.videoFormat?.sampleMimeType ?: return
+        val set = Store.getString("hwBrokenMimes", "")
+            .split(',')
+            .filter { it.isNotBlank() }
+            .toMutableSet()
+        set.add(mime)
+        Store.putString("hwBrokenMimes", set.joinToString(","))
+    }
 }
 
 private fun adaptiveSelector(mode: String, brokenHardware: Set<String>): MediaCodecSelector =

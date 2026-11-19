@@ -4,8 +4,8 @@
 
 - Repository: `/root/me/repo`, branch: `improvements`.
 - Current work: Phase 7c, repository/controller boundaries around the existing AppVM.
-- Latest pushed commit: `4673f09` (`Move live stall watchdog into controller`).
-- Latest CI run: [44407391522](https://github.com/mejri02/LumoraphoneApp/actions/runs/44407391522), green; `assembleDebug` and `testDebugUnitTest` passed.
+- Latest pushed commit: `ade3499` (`Move playback error policy into controller`).
+- Latest CI run: [44416519770](https://github.com/mejri02/LumoraphoneApp/actions/runs/44416519770), green; `assembleDebug` and `testDebugUnitTest` passed.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -62,13 +62,13 @@
 
 ### Half done
 
-- Player listener state wiring, Xtream format fallback, and software-decoder recovery still live in AppVM; player construction, reconnect/error policy, and the live stall watchdog have moved.
+- Player listener state wiring and the AppVM stream-reopen callbacks remain; Xtream format fallback bookkeeping and software-decoder recovery now live in `PlayerController`.
 - Existing test-source ktlint findings remain covered by the non-blocking static-analysis job and are not part of the normal build gate.
 
 ### Next
 
 - Main-source ktlint and Detekt pass for the current player extraction. Review the diff, commit and push once to `improvements`, then wait for the normal CI build; the Android compile/unit test cannot run locally because AAPT2 is x86-64 on this AArch64 host.
-- If green, continue extracting the remaining player listener state wiring and format/decoder recovery helpers from AppVM before starting Phase 7d.
+- If green, finish the small player-listener compatibility wrapper, then close 7c and begin 7d Room/Paging.
 
 ## Local verification limitation
 

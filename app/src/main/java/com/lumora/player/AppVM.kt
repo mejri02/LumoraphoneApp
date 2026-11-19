@@ -230,9 +230,7 @@ class AppVM @Inject constructor(
     private var playerUrl = ""
     private var playerItem: Item? = null
     private var playerKind = ""
-    private var liveFormatFallbackUsed = false
     private var resumeAt = 0L
-    private val softwareForced = mutableSetOf<String>()
     private var resumed = false
 
     init {
@@ -721,7 +719,7 @@ class AppVM @Inject constructor(
     fun play(it: Item) {
         val shownItem = displayItem(it)
         val s = srcOf(shownItem.srcId) ?: src() ?: return
-        liveFormatFallbackUsed = false
+        playerController.resetLiveFormatFallback()
         playerController.resetLiveAutoRetryCount()
         bumpView(it)
         if (s.type == "stalker") {
@@ -802,7 +800,7 @@ class AppVM @Inject constructor(
     fun ensurePlayer(req: PlayReq) {
         if (exo != null && playerUrl == req.url) return
         releasePlayer()
-        val p = playerController.buildPlayer(req, softwareForced.contains(req.url), smartDecoderOn, speed)
+        val p = playerController.buildPlayer(req, smartDecoderOn, speed)
         playerUrl = req.url
         playerItem = req.item
         playerKind = req.kind
@@ -857,13 +855,11 @@ class AppVM @Inject constructor(
                 val currentReq = playing
                 val liveItem = playerItem
                 val liveSource = currentReq?.src
-                if (!liveFormatFallbackUsed && playerKind == "live" && liveItem != null && liveSource != null && liveSource.type == "xtream") {
-                    val alternate = Xtream.alternateLive(liveSource, liveItem)
-                    if (alternate.isNotBlank() && exo === p) {
-                        liveFormatFallbackUsed = true
+                if (currentReq != null && exo === p) {
+                    val next = playerController.alternateLiveRequest(currentReq, liveItem, liveSource)
+                    if (next != null) {
                         viewModelScope.launch {
                             if (exo === p) {
-                                val next = currentReq.copy(url = alternate)
                                 playing = next
                                 releasePlayer()
                                 ensurePlayer(next)
@@ -881,49 +877,20 @@ class AppVM @Inject constructor(
         // A media session gives lock-screen / Bluetooth / headset controls and a proper media notification.
         playerController.attach(p, req.title)
 
-        viewModelScope.launch {
-            var lastFrames = -1
-            var frozenSince = 0L
-            var saved = false
-            while (exo === p && playerUrl == req.url) {
-                delay(1000L)
-                if (exo !== p || playerUrl != req.url) break
-                if (!p.isPlaying || !p.currentTracks.isTypeSelected(androidx.media3.common.C.TRACK_TYPE_VIDEO)) {
-                    lastFrames = -1
-                    frozenSince = 0L
-                    continue
-                }
-                val counters = p.videoDecoderCounters ?: continue
-                counters.ensureUpdated()
-                val frames = counters.renderedOutputBufferCount
-                val now = System.currentTimeMillis()
-                if (lastFrames < 0 || frames - lastFrames > 2) {
-                    if (lastFrames >= 0 && softwareForced.contains(req.url) && !saved) {
-                        val mime = p.videoFormat?.sampleMimeType
-                        if (mime != null) {
-                            val set = Store.getString("hwBrokenMimes", "").split(',').filter { it.isNotBlank() }.toMutableSet()
-                            set.add(mime)
-                            Store.putString("hwBrokenMimes", set.joinToString(","))
-                            saved = true
-                        }
-                    }
-                    lastFrames = frames
-                    frozenSince = now
-                    continue
-                }
-                if (frozenSince == 0L) frozenSince = now
-                if (now - frozenSince >= 3000L) {
-                    if (!softwareForced.add(req.url)) break
-                    val position = p.currentPosition
-                    val cur = playing ?: break
+        playerController.watchVideoFreeze(
+            player = p,
+            url = req.url,
+            isCurrent = { exo === p && playerUrl == req.url },
+            onFrozen = { position ->
+                val cur = playing
+                if (cur != null) {
                     val live = req.kind == "live"
                     releasePlayer()
                     ensurePlayer(cur)
                     if (!live) resumeAt = position
-                    break
                 }
             }
-        }
+        )
 
         // Some IPTV servers silently stop sending data without raising a player error.
         // Watch live playback for a prolonged stall and reconnect to the same channel.
