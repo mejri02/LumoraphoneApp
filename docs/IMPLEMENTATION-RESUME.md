@@ -4,8 +4,8 @@
 
 - Repository: `/root/me/repo`, branch: `improvements`.
 - Current work: Phase 7c, repository/controller boundaries around the existing AppVM.
-- Latest pushed commit: `ade3499` (`Move playback error policy into controller`).
-- Latest CI run: [44416519770](https://github.com/mejri02/LumoraphoneApp/actions/runs/44416519770), green; `assembleDebug` and `testDebugUnitTest` passed.
+- Latest pushed commit: `3aadfc4` (`Move decoder recovery into controller`).
+- Latest CI run: [44434625073](https://github.com/mejri02/LumoraphoneApp/actions/runs/44434625073), green; `assembleDebug` and `testDebugUnitTest` passed.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -14,6 +14,7 @@
 - Phases 1, 3, 4, 5, 6, and 8 are implemented in prior commits.
 - Phase 1 compile fixes are included in `2335f22` and verified by the latest green CI run.
 - `legacy/` and `tv-app-source/` are archived under `archive/`.
+- Added a manual `.github/workflows/debug-apk.yml` workflow that publishes the debug APK to the `debug` GitHub Release, avoiding Actions artifact storage.
 
 ## Completed sub-step: Phase 7a
 
@@ -62,13 +63,13 @@
 
 ### Half done
 
-- Player listener state wiring and the AppVM stream-reopen callbacks remain; Xtream format fallback bookkeeping and software-decoder recovery now live in `PlayerController`.
+- Only player listener state wiring and the AppVM stream-reopen compatibility callbacks remain in AppVM; the Media3 construction, recovery, retry, error, and watchdog logic now live in `PlayerController`.
 - Existing test-source ktlint findings remain covered by the non-blocking static-analysis job and are not part of the normal build gate.
 
 ### Next
 
-- Main-source ktlint and Detekt pass for the current player extraction. Review the diff, commit and push once to `improvements`, then wait for the normal CI build; the Android compile/unit test cannot run locally because AAPT2 is x86-64 on this AArch64 host.
-- If green, finish the small player-listener compatibility wrapper, then close 7c and begin 7d Room/Paging.
+- Main-source ktlint and Detekt pass for the current player extraction. Commit and push the debug-release workflow once to `improvements`, then wait for the normal CI build; the Android compile/unit test cannot run locally because AAPT2 is x86-64 on this AArch64 host.
+- After CI is green, dispatch `Build Debug APK`, verify the `debug` GitHub Release asset, then finish the small player-listener compatibility wrapper, close 7c, and begin 7d Room/Paging.
 
 ## Local verification limitation
 
