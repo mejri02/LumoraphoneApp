@@ -2,7 +2,6 @@ package com.lumora.player
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -42,15 +41,7 @@ class CatalogRepository @Inject constructor(
         val items: Map<String, List<Item>>
     )
 
-    fun cacheKey(source: Source): String {
-        val raw = "${source.type}|${source.url.trim().trimEnd('/')}|${source.user.trim()}|${source.pass}|" +
-            "${source.format}|${source.mac}|${source.proxy}"
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest(raw.toByteArray(Charsets.UTF_8))
-            .take(12)
-            .joinToString("") { "%02x".format(it) }
-        return "${source.id}_$digest"
-    }
+    fun cacheKey(source: Source): String = catalogCacheKey(source)
 
     fun isStale(source: Source, kind: String, refreshHours: Int, nowMillis: Long = System.currentTimeMillis()): Boolean {
         val timestamp = storage.time(cacheKey(source), kind)

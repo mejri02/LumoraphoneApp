@@ -1,9 +1,12 @@
 package com.lumora.player
 
+import android.content.Context
+import androidx.room.Room
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import dagger.hilt.android.qualifiers.ApplicationContext
 import okhttp3.OkHttpClient
 import javax.inject.Singleton
 
@@ -43,7 +46,13 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideCatalogStorage(cache: CatalogCache): CatalogStorage = LegacyCatalogStorage(cache)
+    fun provideCatalogDatabase(@ApplicationContext context: Context): CatalogDatabase =
+        Room.databaseBuilder(context, CatalogDatabase::class.java, "catalog.db").build()
+
+    @Provides
+    @Singleton
+    fun provideCatalogStorage(database: CatalogDatabase, cache: CatalogCache): CatalogStorage =
+        RoomCatalogStorage(database, cache)
 
     @Provides
     @Singleton

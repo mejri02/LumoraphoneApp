@@ -3,9 +3,10 @@
 ## Current state
 
 - Repository: `/root/me/repo`, branch: `improvements`.
-- Current work: Phase 7c, repository/controller boundaries around the existing AppVM.
-- Latest pushed commit: `fb602af` (`Fix live zapping and player gesture handling`); a follow-up compile-fix commit is pending locally.
-- Latest CI run: [44442543279](https://github.com/mejri02/LumoraphoneApp/actions/runs/44442543279), failed in `compileDebugKotlin` because of an obsolete `consume` import, unscoped `launch` calls, and an `Int`/`Float` mismatch in `PlayerScreen.kt`.
+- Current work: Phase 7d, Room-backed catalog storage and Paging migration.
+- Latest pushed commit: `0e30749` (`Fix player gesture compile errors`).
+- Latest CI run: [44444221567](https://github.com/mejri02/LumoraphoneApp/actions/runs/44444221567), green; `assembleDebug` and `testDebugUnitTest` passed.
+- Latest debug APK run: [44444221634](https://github.com/mejri02/LumoraphoneApp/actions/runs/44444221634), green; `Lumora-debug.apk` was published to the `debug` GitHub Release.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -45,9 +46,9 @@
 - Annotated `AppVM` with `@HiltViewModel` without changing its constructor signature or behavior.
 - CI found Hilt 2.58's bundled metadata reader stopped at Kotlin metadata 2.3; added the official Kotlin 2.4 metadata KSP override (`kotlin-metadata-jvm:2.4.0`).
 
-## Current sub-step: Phase 7c
+## Completed sub-step: Phase 7c
 
-### Done locally, pending CI
+### Done
 
 - Added injectable `SettingsRepository`, `SourcesRepository`, `CatalogRepository`, `LibraryRepository`, `DownloadsRepository`, `PlayerController`, and `ParentalControl` boundaries.
 - Added legacy adapters so the existing SharedPreferences, TSV cache, Media3 service, download, TV-link, PIN, backup, and protocol behavior keep using their current formats and implementations.
@@ -61,16 +62,27 @@
 - Moved playback retry budgeting, transient-error retry policy, and final error selection into `PlayerController`; AppVM now supplies only UI state callbacks.
 - Fixed the Detekt 2.0 CLI input separator and removed the obsolete Detekt 1.x `build.maxIssues` config key; local Detekt and main-source ktlint checks pass.
 
+### Verification
+
+- The player regression batch is implemented and compiled in CI: route synchronization and key-based live stepping, vertical-only brightness/volume gestures, tap/double-tap/long-press handling, indicator auto-hide, and fullscreen exit-to-portrait.
+- Existing test-source ktlint findings remain covered by the non-blocking static-analysis job and are not part of the normal build gate.
+
+## Current sub-step: Phase 7d
+
+### Done locally, pending CI
+
+- Added Room catalog entities for items, FTS search, snapshot timestamps, indexed source/kind/group/normalized-name queries, category counts, and Paging 3 sources.
+- Added `RoomCatalogStorage` behind the existing `CatalogStorage` interface so current AppVM behavior remains unchanged while reads/writes move to Room.
+- Added the one-version TSV migration path: copy old TSV data to `catalog-fallback`, import it into Room, then remove the primary TSV files only after successful import.
+- Kept TSV fallback reads/writes when Room is empty or unavailable, and added Robolectric/in-memory Room tests for round trips, category counts, and FTS search.
+
 ### Half done
 
-- Only player listener state wiring and the AppVM stream-reopen compatibility callbacks remain in AppVM; the Media3 construction, recovery, retry, error, and watchdog logic now live in `PlayerController`.
-- The player regression batch is implemented: route synchronization and key-based live stepping, vertical-only brightness/volume gestures, tap/double-tap/long-press handling, indicator auto-hide, and fullscreen exit-to-portrait. The compile fixes for this batch are locally applied but not yet pushed.
-- Existing test-source ktlint findings remain covered by the non-blocking static-analysis job and are not part of the normal build gate.
+- Catalog grids and search still consume the existing AppVM list state; the next 7d commit must wire `CatalogPaging` into those screens without changing hidden-category, renamed-channel, adult-lock, or protocol behavior.
 
 ### Next
 
-- First commit the local `PlayerScreen.kt` compile fixes together with this resume update and push once to `improvements`.
-- Wait for the normal CI build and the debug APK workflow. If CI is green, verify the `Lumora-debug.apk` asset in the `debug` GitHub Release and report the phone retest checklist. Do not begin 7d/7e until the user confirms the player bugs are fixed.
+- Run CI for the Room storage commit. If green, integrate Paging into catalog/search UI and add the migration/fallback verification before closing 7d. Do not start 7e until 7d is complete.
 
 ## Local verification limitation
 
@@ -78,4 +90,4 @@
 - Local `ANDROID_HOME=/root/android-sdk ANDROID_SDK_ROOT=/root/android-sdk ./gradlew :app:kspDebugKotlin` was attempted for Phase 7b. It also stopped at `:app:processDebugResources`: the SDK's AAPT2 binary is x86-64 and cannot start on this `aarch64` host; no local compile or unit-test pass is claimed.
 - Do not claim a local Android build/test pass unless a new attempt actually succeeds.
 - Local verification for the current 7c changes: Android unit tests could not run because AAPT2 in `/root/android-sdk` is x86-64 while this host is AArch64. `:app:detekt` and `:app:runKtlintCheckOverMainSourceSet` were rerun successfully; the existing test-source ktlint task reports pre-existing style findings.
-- Latest local verification: `detekt` completed with zero findings; the full `ktlintCheck` remains red on existing project-wide style findings plus the modified `PlayerScreen.kt` formatting. `compileDebugKotlin` could not reach Kotlin compilation because AAPT2 failed to start on this AArch64 host.
+- Latest local verification: `detekt` completed with zero findings. `testDebugUnitTest` and `kspDebugKotlin` could not reach source compilation because AAPT2/R.jar failed on this AArch64 host. GitHub CI is required for Room/KSP verification.

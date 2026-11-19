@@ -14,9 +14,11 @@ import java.security.MessageDigest
 object CatalogCache {
     private const val HEADER = "#lumora-catalog-v3"
     private var dir: File? = null
+    private var fallbackDir: File? = null
 
     fun init(c: Context) {
         if (dir == null) dir = File(c.filesDir, "catalog").apply { mkdirs() }
+        if (fallbackDir == null) fallbackDir = File(c.filesDir, "catalog-fallback").apply { mkdirs() }
     }
 
     fun ready(): Boolean = dir != null
@@ -33,20 +35,37 @@ object CatalogCache {
     /** Stable file prefix for one source, so old credential hashes can be removed together. */
     private fun prefix(src: String) = safe(src) + "_" + hash(src) + "_"
 
-    private fun file(src: String, kind: String): File? {
-        val d = dir ?: return null
+    private fun file(root: File?, src: String, kind: String): File? {
+        val d = root ?: return null
         return File(d, prefix(src) + kind + ".tsv")
     }
+
+    private fun file(src: String, kind: String): File? = file(dir, src, kind)
+
+    private fun fallbackFile(src: String, kind: String): File? = file(fallbackDir, src, kind)
 
     fun time(src: String, kind: String): Long {
         val f = file(src, kind) ?: return 0L
         return if (f.exists()) f.lastModified() else 0L
     }
 
+    fun fallbackTime(src: String, kind: String): Long {
+        val f = fallbackFile(src, kind) ?: return 0L
+        return if (f.exists()) f.lastModified() else 0L
+    }
+
     private fun clean(v: String) = v.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ')
 
     suspend fun write(src: String, kind: String, list: List<Item>) = withContext(Dispatchers.IO) {
-        val f = file(src, kind) ?: return@withContext
+        writeTo(file(src, kind), list)
+    }
+
+    suspend fun writeFallback(src: String, kind: String, list: List<Item>) = withContext(Dispatchers.IO) {
+        writeTo(fallbackFile(src, kind), list)
+    }
+
+    private fun writeTo(f: File?, list: List<Item>) {
+        if (f == null) return
         try {
             val tmp = File(f.parentFile, f.name + ".tmp")
             tmp.bufferedWriter().use { w ->
@@ -72,8 +91,16 @@ object CatalogCache {
     }
 
     suspend fun read(src: String, kind: String): List<Item>? = withContext(Dispatchers.IO) {
-        val f = file(src, kind) ?: return@withContext null
-        if (!f.exists() || f.length() == 0L) return@withContext null
+        readFile(file(src, kind))
+    }
+
+    suspend fun readFallback(src: String, kind: String): List<Item>? = withContext(Dispatchers.IO) {
+        readFile(fallbackFile(src, kind))
+    }
+
+    private fun readFile(f: File?): List<Item>? {
+        if (f == null) return null
+        if (!f.exists() || f.length() == 0L) return null
         try {
             val out = ArrayList<Item>()
             var valid = true
@@ -107,11 +134,27 @@ object CatalogCache {
 
     fun clear() {
         dir?.listFiles()?.forEach { runCatching { it.delete() } }
+        fallbackDir?.listFiles()?.forEach { runCatching { it.delete() } }
     }
 
     /** Removes every cached list that belongs to one source (all kinds and old credential hashes). */
     fun clearSource(srcId: String) {
         val p = prefix(srcId)
         dir?.listFiles()?.forEach { if (it.name.startsWith(p)) runCatching { it.delete() } }
+        fallbackDir?.listFiles()?.forEach { if (it.name.startsWith(p)) runCatching { it.delete() } }
+    }
+
+    /** Keeps a copy for the one-version Room fallback before the primary TSV is removed. */
+    suspend fun copyToFallback(src: String, kind: String) = withContext(Dispatchers.IO) {
+        val source = file(src, kind) ?: return@withContext
+        val target = fallbackFile(src, kind) ?: return@withContext
+        if (!source.exists()) return@withContext
+        runCatching {
+            source.copyTo(target, overwrite = true)
+        }
+    }
+
+    fun deletePrimary(src: String, kind: String) {
+        runCatching { file(src, kind)?.delete() }
     }
 }
