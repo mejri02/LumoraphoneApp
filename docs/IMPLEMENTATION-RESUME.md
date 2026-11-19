@@ -4,8 +4,8 @@
 
 - Repository: `/root/me/repo`, branch: `improvements`.
 - Current work: Phase 7c, repository/controller boundaries around the existing AppVM.
-- Latest pushed commit: `1f5f5ac` (`Add debug APK release workflow`); the debug workflow is now also configured to run on pushes to `improvements` because GitHub only exposes manual workflow dispatch after the workflow exists on the default branch.
-- Latest CI run: [44435712427](https://github.com/mejri02/LumoraphoneApp/actions/runs/44435712427), green; `assembleDebug` and `testDebugUnitTest` passed.
+- Latest pushed commit: `fb602af` (`Fix live zapping and player gesture handling`); a follow-up compile-fix commit is pending locally.
+- Latest CI run: [44442543279](https://github.com/mejri02/LumoraphoneApp/actions/runs/44442543279), failed in `compileDebugKotlin` because of an obsolete `consume` import, unscoped `launch` calls, and an `Int`/`Float` mismatch in `PlayerScreen.kt`.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -64,12 +64,13 @@
 ### Half done
 
 - Only player listener state wiring and the AppVM stream-reopen compatibility callbacks remain in AppVM; the Media3 construction, recovery, retry, error, and watchdog logic now live in `PlayerController`.
+- The player regression batch is implemented: route synchronization and key-based live stepping, vertical-only brightness/volume gestures, tap/double-tap/long-press handling, indicator auto-hide, and fullscreen exit-to-portrait. The compile fixes for this batch are locally applied but not yet pushed.
 - Existing test-source ktlint findings remain covered by the non-blocking static-analysis job and are not part of the normal build gate.
 
 ### Next
 
-- Main-source ktlint and Detekt pass for the current player extraction. The debug-release workflow is ready and will publish `Lumora-debug.apk` to the `debug` GitHub Release on the next push to `improvements`; the Android compile/unit test cannot run locally because AAPT2 is x86-64 on this AArch64 host.
-- After CI is green, dispatch `Build Debug APK`, verify the `debug` GitHub Release asset, then finish the small player-listener compatibility wrapper, close 7c, and begin 7d Room/Paging.
+- First commit the local `PlayerScreen.kt` compile fixes together with this resume update and push once to `improvements`.
+- Wait for the normal CI build and the debug APK workflow. If CI is green, verify the `Lumora-debug.apk` asset in the `debug` GitHub Release and report the phone retest checklist. Do not begin 7d/7e until the user confirms the player bugs are fixed.
 
 ## Local verification limitation
 
@@ -77,3 +78,4 @@
 - Local `ANDROID_HOME=/root/android-sdk ANDROID_SDK_ROOT=/root/android-sdk ./gradlew :app:kspDebugKotlin` was attempted for Phase 7b. It also stopped at `:app:processDebugResources`: the SDK's AAPT2 binary is x86-64 and cannot start on this `aarch64` host; no local compile or unit-test pass is claimed.
 - Do not claim a local Android build/test pass unless a new attempt actually succeeds.
 - Local verification for the current 7c changes: Android unit tests could not run because AAPT2 in `/root/android-sdk` is x86-64 while this host is AArch64. `:app:detekt` and `:app:runKtlintCheckOverMainSourceSet` were rerun successfully; the existing test-source ktlint task reports pre-existing style findings.
+- Latest local verification: `detekt` completed with zero findings; the full `ktlintCheck` remains red on existing project-wide style findings plus the modified `PlayerScreen.kt` formatting. `compileDebugKotlin` could not reach Kotlin compilation because AAPT2 failed to start on this AArch64 host.
