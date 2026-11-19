@@ -4,9 +4,9 @@
 
 - Repository: `/root/me/repo`, branch: `improvements`.
 - Current work: Phase 7e, DataStore/kotlinx-serialization persistence migration.
-- Latest pushed commit: `9b1148d` (`Migrate Store persistence to DataStore`).
-- Latest CI run: [44494183346](https://github.com/mejri02/LumoraphoneApp/actions/runs/44494183346), failed at Kotlin compilation because kotlinx-serialization 1.13 exposes `Json.encodeToString`/`decodeFromString` as members rather than the removed top-level imports. The import-only fix is in the working tree.
-- Latest debug APK run: [44494183606](https://github.com/mejri02/LumoraphoneApp/actions/runs/44494183606), failed at the same compile error.
+- Latest pushed commit: `38d07ab` (`Fix serialization JSON API imports`).
+- Latest CI run: [44497758836](https://github.com/mejri02/LumoraphoneApp/actions/runs/44497758836), compiled successfully but the three new Robolectric tests lacked a test runner and failed during setup. The runner-only fix is in the working tree.
+- Latest debug APK run: [44497758748](https://github.com/mejri02/LumoraphoneApp/actions/runs/44497758748), green; the debug APK build does not execute JVM tests.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -95,11 +95,11 @@
 
 ### Half done
 
-- The implementation is complete locally. The first CI verification found and is fixing an import compatibility error; local Android compilation remains blocked by the host’s x86-64 AAPT2 binary.
+- The implementation is complete locally. CI compilation is green; the second verification found and is fixing only the new test runner setup. Local Android compilation remains blocked by the host’s x86-64 AAPT2 binary.
 
 ### Next
 
-- Commit the import fix once, push only to `improvements`, wait for the build and debug APK workflows, then report the result. Start no further phase until this CI verification is green.
+- Commit the Robolectric runner fix once, push only to `improvements`, wait for the build and debug APK workflows, then report the result. Start no further phase until this CI verification is green.
 
 ## Local verification limitation
 
