@@ -4,8 +4,8 @@
 
 - Repository: `/root/me/repo`, branch: `improvements`.
 - Current work: Phase 7c, repository/controller boundaries around the existing AppVM.
-- Latest pushed commit: `3aadfc4` (`Move decoder recovery into controller`).
-- Latest CI run: [44434625073](https://github.com/mejri02/LumoraphoneApp/actions/runs/44434625073), green; `assembleDebug` and `testDebugUnitTest` passed.
+- Latest pushed commit: `1f5f5ac` (`Add debug APK release workflow`); the debug workflow is now also configured to run on pushes to `improvements` because GitHub only exposes manual workflow dispatch after the workflow exists on the default branch.
+- Latest CI run: [44435712427](https://github.com/mejri02/LumoraphoneApp/actions/runs/44435712427), green; `assembleDebug` and `testDebugUnitTest` passed.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -68,7 +68,7 @@
 
 ### Next
 
-- Main-source ktlint and Detekt pass for the current player extraction. Commit and push the debug-release workflow once to `improvements`, then wait for the normal CI build; the Android compile/unit test cannot run locally because AAPT2 is x86-64 on this AArch64 host.
+- Main-source ktlint and Detekt pass for the current player extraction. The debug-release workflow is ready and will publish `Lumora-debug.apk` to the `debug` GitHub Release on the next push to `improvements`; the Android compile/unit test cannot run locally because AAPT2 is x86-64 on this AArch64 host.
 - After CI is green, dispatch `Build Debug APK`, verify the `debug` GitHub Release asset, then finish the small player-listener compatibility wrapper, close 7c, and begin 7d Room/Paging.
 
 ## Local verification limitation
