@@ -16,6 +16,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
 import okio.Path.Companion.toOkioPath
 import timber.log.Timber
 
@@ -30,10 +34,20 @@ class LumoraApp : Application(), SingletonImageLoader.Factory {
         // off the main thread. Anything that depends on Store waits for ready below.
         Store.init(this)
         CatalogCache.init(this)
+        scheduleSubtitleCacheCleanup()
         startupScope.launch {
             Store.ready.filter { it }.first()
             TvLink.init()
         }
+    }
+
+    private fun scheduleSubtitleCacheCleanup() {
+        val request = PeriodicWorkRequestBuilder<SubtitleCacheCleanupWorker>(1, TimeUnit.DAYS).build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            "lumora_subtitle_cache_cleanup",
+            ExistingPeriodicWorkPolicy.KEEP,
+            request
+        )
     }
 
     override fun newImageLoader(context: Context): ImageLoader =
