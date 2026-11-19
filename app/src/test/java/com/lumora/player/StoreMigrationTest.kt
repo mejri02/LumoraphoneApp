@@ -2,8 +2,6 @@ package com.lumora.player
 
 import android.content.Context
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.decodeFromString
-import kotlinx.serialization.json.encodeToString
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
