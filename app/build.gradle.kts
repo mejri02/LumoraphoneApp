@@ -29,8 +29,8 @@ android {
     val alias = System.getenv("CM_KEY_ALIAS") ?: System.getenv("KEY_ALIAS")
     val keyPass =
         System.getenv("CM_KEY_PASSWORD")
-        ?: System.getenv("KEY_PASSWORD")
-        ?: storePass
+            ?: System.getenv("KEY_PASSWORD")
+            ?: storePass
 
     if (ks != null && file(ks).exists()) {
         signingConfigs {

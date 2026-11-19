@@ -219,9 +219,9 @@ fun PlayerPane(
                 }
             },
             update = {
-                it.player = exo
-                it.resizeMode = resize
-                it.keepScreenOn = vm.keepOn
+                if (it.player !== exo) it.player = exo
+                if (it.resizeMode != resize) it.resizeMode = resize
+                if (it.keepScreenOn != vm.keepOn) it.keepScreenOn = vm.keepOn
             }
         )
 

@@ -6,6 +6,16 @@ Automated CI runs JVM unit tests only. Complete the device/emulator checks below
 
 - [ ] Phone portrait: launch, switch Home/Catalog/Favorites/Search, open category/detail, Settings, Downloads.
 - [ ] Phone landscape: browse and play; enter/exit player fullscreen; confirm system bars and cutouts behave.
+- [ ] Fullscreen live zapping: switch several channels from the list and with
+  next/previous/up/down while in fullscreen; confirm the picture does not
+  flicker, exit fullscreen does not grow the back stack, and the player stays
+  active.
+- [ ] Fullscreen edge-to-edge: test portrait and both landscape directions;
+  confirm no wallpaper strip, status/navigation inset, or cutout crop is
+  visible and Fit/Zoom/Stretch each keeps its selected resize behavior.
+- [ ] Rotate during playback and buffering, then use the fullscreen button;
+  confirm the video surface is not recreated, orientation changes promptly, and
+  controls remain responsive.
 - [ ] Tablet/foldable: resize across compact/medium/expanded widths; verify navigation rail, list-detail player layout, rotation and fold/unfold.
 - [ ] TV device or emulator: confirm leanback launcher entry, TV-style navigation, focus scale/ring, no clipping and no accidental touch-only dead ends.
 - [ ] D-pad focus checklist:

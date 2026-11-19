@@ -210,6 +210,7 @@ fun Root(vm: AppVM) {
     val isFavorites = destination.isRoute<FavoritesRoute>()
     val isSearch = destination.isRoute<SearchRoute>()
     val isBaseScreen = isHome || isCatalog || isFavorites || isSearch
+    val fullscreenPlayer = destination.isRoute<PlayerRoute>() || (vm.full && vm.playing != null)
     val layout = LocalThemeSpec.current?.layout ?: UiLayout.CLASSIC
     val adaptiveWindow = androidx.compose.material3.adaptive.currentWindowAdaptiveInfo()
     val isTelevision = remember(context) {
@@ -250,7 +251,17 @@ fun Root(vm: AppVM) {
             HomeRoute -> navController.navigate(HomeRoute) { launchSingleTop = true }
             FavoritesRoute -> navController.navigate(FavoritesRoute) { launchSingleTop = true }
             SearchRoute -> navController.navigate(SearchRoute) { launchSingleTop = true }
-            PlayerRoute -> navController.navigate(PlayerRoute) { launchSingleTop = true }
+            PlayerRoute -> {
+                vm.full = true
+                if (activity?.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+                    activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+                // A playing detail screen presents fullscreen in place. Only use the legacy
+                // standalone route when there is no detail destination to keep stable.
+                if (!destination.isRoute<DetailRoute>() && !destination.isRoute<PlayerRoute>()) {
+                    navController.navigate(PlayerRoute) { launchSingleTop = true }
+                }
+            }
             DownloadsRoute -> navController.navigate(DownloadsRoute) { launchSingleTop = true }
             PlaylistEditorRoute -> navController.navigate(PlaylistEditorRoute) { launchSingleTop = true }
             else -> error("Unsupported navigation route: ${route.javaClass.name}")
@@ -343,8 +354,21 @@ fun Root(vm: AppVM) {
     ) {
         Box(Modifier.fillMaxSize()) {
             Scaffold(
-                modifier = Modifier.themeBackground(),
-                containerColor = if (themed) Color.Transparent else MaterialTheme.colorScheme.background,
+                modifier = if (fullscreenPlayer) {
+                    Modifier.fillMaxSize().background(Color.Black)
+                } else {
+                    Modifier.themeBackground()
+                },
+                containerColor = when {
+                    fullscreenPlayer -> Color.Black
+                    themed -> Color.Transparent
+                    else -> MaterialTheme.colorScheme.background
+                },
+                contentWindowInsets = if (fullscreenPlayer) {
+                    WindowInsets(0, 0, 0, 0)
+                } else {
+                    ScaffoldDefaults.contentWindowInsets
+                },
                 topBar = {
                     if (isBaseScreen) Column {
                         TopBar(
@@ -446,18 +470,28 @@ fun Root(vm: AppVM) {
                         composable<DetailRoute> { backStackEntry ->
                             val route = backStackEntry.toRoute<DetailRoute>()
                             val currentDetail = vm.detail
-                            val item = currentDetail?.takeIf { it.key == route.itemKey }
+                            // Zapping changes the current VM item, not the navigation destination.
+                            // Keep the detail destination stable so the player surface is never
+                            // disposed and recreated for every channel.
+                            val item = currentDetail?.takeIf {
+                                it.key == route.itemKey || it.key == vm.playing?.item?.key
+                            }
                             if (item != null) {
-                                DetailScreen(vm, item, onOpenPlayer = { openRoute(PlayerRoute) })
-                            } else if (currentDetail != null && !route.offline) {
-                                // zapTo() updates the compatibility VM state immediately. Keep the
-                                // typed route in sync instead of resolving the previous channel again.
-                                LaunchedEffect(currentDetail.key, route.itemKey) {
-                                    navController.popBackStack()
-                                    navController.navigate(DetailRoute(currentDetail.key)) {
-                                        launchSingleTop = true
+                                DetailScreen(
+                                    vm,
+                                    item,
+                                    onOpenPlayer = {
+                                        // Fullscreen is a presentation state of the detail
+                                        // destination. Do not push a second navigation
+                                        // destination, which would dispose the current
+                                        // PlayerView and reattach the ExoPlayer surface.
+                                        vm.full = true
+                                        if (activity?.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+                                            activity?.requestedOrientation =
+                                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                        }
                                     }
-                                }
+                                )
                             } else {
                                 LaunchedEffect(route.itemKey) {
                                     if (route.offline) {

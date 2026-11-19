@@ -10,12 +10,13 @@ regressions reported from the latest debug APK.
 - **Description:** Switching live channels in fullscreen could tear down and
   recreate the detail/player route, causing a flicker and risking a growing
   back stack.
-- **Cause:** Channel switching resolved a new request through the normal
-  `startPlayback` path, which released the current `ExoPlayer`; fullscreen was
-  also rendered through the detail route.
-- **Fix:** Keep `PlayerRoute` stable, render the fullscreen player directly, and
-  replace the media item on the existing `ExoPlayer` for same-source live
-  zapping. Added coverage for the player-reuse decision.
+- **Cause:** Channel switching used to synchronize a new `DetailRoute` by
+  popping and navigating. Fullscreen also moved the `PlayerPane` between
+  different composition branches, which disposed the Android `PlayerView`.
+- **Fix:** Keep the detail route stable, update the current item in the
+  compatibility VM, replace the media item on the existing `ExoPlayer` for
+  same-source live zapping, and keep the `PlayerPane` at one stable composition
+  position. Added coverage for the player-reuse decision.
 - **Status:** fixed
 
 ### Fullscreen was not edge-to-edge
@@ -23,10 +24,21 @@ regressions reported from the latest debug APK.
 - **Description:** A wallpaper strip could remain visible at the edge and
   fullscreen controls applied system-bar/cutout padding.
 - **Cause:** The fullscreen detail root retained the themed background and the
-  player controls used `displayCutoutPadding()`/`navigationBarsPadding()`.
-- **Fix:** Use a black fullscreen route, explicitly hide system bars with
-  transient-bar behavior, keep cutout layout enabled, and restore bars and
-  portrait orientation on exit.
+  player controls used system-bar/cutout padding.
+- **Fix:** Use a black fullscreen route with zero scaffold insets, explicitly
+  hide system bars with transient-bar behavior, keep cutout layout enabled,
+  and restore bars, window background, and portrait orientation on exit.
+- **Status:** fixed
+
+### Fullscreen rotation reattached the video surface
+
+- **Description:** Entering fullscreen, leaving fullscreen, or rotating the
+  device could briefly detach and reattach the video surface.
+- **Cause:** The player view was conditionally moved between the tablet
+  list-detail layout and the fullscreen layout.
+- **Fix:** Keep one `PlayerPane`/`AndroidView` node and change only its wrapper
+  bounds; the existing ExoPlayer remains attached while the window changes
+  orientation.
 - **Status:** fixed
 
 ### Brightness/volume gestures triggered on ordinary taps
@@ -86,4 +98,5 @@ regressions reported from the latest debug APK.
 No additional deterministic regressions were identified in the reviewed
 navigation, catalog, settings, source, download, storage, backup, PIN, and
 player-controller code beyond the items above. The manual checklist remains
-required for provider/device-specific behavior.
+required for provider/device-specific behavior, including both landscape
+directions, cutouts, PiP, and rotation while buffering.

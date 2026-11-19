@@ -7,6 +7,7 @@ import androidx.compose.ui.res.pluralStringResource
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.graphics.drawable.ColorDrawable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,55 +70,111 @@ fun DetailScreen(
     DisposableEffect(full) {
         val w = act.window
         val c = WindowCompat.getInsetsController(w, w.decorView)
+        val previousBackground = w.background
+        val previousCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 28) {
+            w.attributes.layoutInDisplayCutoutMode
+        } else {
+            null
+        }
         if (full) {
             WindowCompat.setDecorFitsSystemWindows(w, false)
             c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             c.hide(WindowInsetsCompat.Type.systemBars())
+            w.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                w.attributes = w.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
         } else {
+            // MainActivity uses edge-to-edge for the normal UI as well. Explicitly restore
+            // the normal window state after fullscreen so a subsequent screen is not left
+            // with fullscreen's hidden bars or cutout configuration.
+            WindowCompat.setDecorFitsSystemWindows(w, false)
             c.show(WindowInsetsCompat.Type.systemBars())
         }
-        onDispose { }
+        onDispose {
+            if (full) {
+                c.show(WindowInsetsCompat.Type.systemBars())
+                WindowCompat.setDecorFitsSystemWindows(w, false)
+                w.setBackgroundDrawable(previousBackground)
+                if (previousCutoutMode != null) {
+                    w.attributes = w.attributes.apply {
+                        layoutInDisplayCutoutMode = previousCutoutMode
+                    }
+                }
+            }
+        }
     }
 
     BackHandler(enabled = !vm.pip) {
         if (full) toggleFull() else if (req != null) vm.minimize() else vm.closeDetail()
     }
 
-    val rootModifier = if (full) {
-        Modifier.fillMaxSize().background(Color.Black)
-    } else {
-        Modifier.fillMaxSize().themeBackground()
-    }
+    val rootModifier = if (full) Modifier.fillMaxSize().background(Color.Black)
+    else Modifier.fillMaxSize().themeBackground()
     BoxWithConstraints(rootModifier) {
         val playerH = maxWidth * 9f / 16f
         if (vm.pip && req != null) {
-            PlayerPane(vm, req, full = true, pip = true, onToggleFull = {}, onBack = {}, modifier = Modifier.fillMaxSize())
-        } else if (expandedWindow && req != null && !full) {
-            Row(Modifier.fillMaxSize()) {
-                Box(
-                    Modifier.weight(1f).fillMaxHeight(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    PlayerPane(
-                        vm, req, full = false, pip = false,
-                        onToggleFull = { toggleFull() },
-                        onBack = { vm.minimize() },
-                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+            PlayerPane(
+                vm,
+                req,
+                full = true,
+                pip = true,
+                onToggleFull = {},
+                onBack = {},
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            /*
+             * Keep the PlayerPane at one stable composition position. Moving an AndroidView
+             * between a tablet Row and a fullscreen branch makes Compose dispose the PlayerView,
+             * briefly detaches the ExoPlayer surface, and produces the fullscreen flicker reported
+             * when rotating or zapping. Only the wrapper's layout changes now; the PlayerView and
+             * ExoPlayer stay attached to the same composition node.
+             */
+            if (!full) {
+                if (expandedWindow && req != null) {
+                    DetailContent(
+                        vm,
+                        item,
+                        0.dp,
+                        playing = true,
+                        modifier = Modifier.fillMaxWidth(0.5f).fillMaxHeight().align(Alignment.TopEnd)
+                    )
+                } else {
+                    DetailContent(
+                        vm,
+                        item,
+                        if (req != null) statusTop + playerH else 0.dp,
+                        req != null
                     )
                 }
-                DetailContent(vm, item, 0.dp, playing = true, modifier = Modifier.weight(1f))
             }
-        } else {
-            if (!full) DetailContent(vm, item, if (req != null) statusTop + playerH else 0.dp, req != null)
+
             if (req != null) {
-                if (!full) Box(Modifier.fillMaxWidth().height(statusTop).background(Color.Black).align(Alignment.TopStart))
-                PlayerPane(
-                    vm, req, full = full, pip = false,
-                    onToggleFull = { toggleFull() },
-                    onBack = { if (full) toggleFull() else vm.minimize() },
-                    modifier = if (full) Modifier.fillMaxSize().align(Alignment.TopStart)
-                    else Modifier.fillMaxWidth().padding(top = statusTop).height(playerH).align(Alignment.TopStart)
-                )
+                key("stable-player-pane") {
+                    Box(
+                        modifier = when {
+                            full -> Modifier.fillMaxSize().align(Alignment.TopStart)
+                            expandedWindow -> Modifier.fillMaxWidth(0.5f).fillMaxHeight().align(Alignment.TopStart)
+                            else -> Modifier.fillMaxWidth().padding(top = statusTop).height(playerH).align(Alignment.TopStart)
+                        },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PlayerPane(
+                            vm,
+                            req,
+                            full = full,
+                            pip = false,
+                            onToggleFull = { toggleFull() },
+                            onBack = { if (full) toggleFull() else vm.minimize() },
+                            modifier = if (full || !expandedWindow) Modifier.fillMaxSize()
+                            else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                        )
+                    }
+                }
             }
         }
     }
