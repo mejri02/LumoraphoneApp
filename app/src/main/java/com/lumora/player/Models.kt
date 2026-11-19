@@ -10,8 +10,12 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -108,12 +112,16 @@ object Store {
 
     private lateinit var sp: SharedPreferences
     private lateinit var fallbackSp: SharedPreferences
-    private var dataStore: DataStore<Preferences>? = null
-    private var dataStoreHealthy = false
+    @Volatile private var dataStore: DataStore<Preferences>? = null
+    @Volatile private var dataStoreHealthy = false
     private var document = StoreDocument()
+    private var documentVersion = 0L
     private val documentLock = Any()
     private val writeMutex = Mutex()
     private val writeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var initializationJob: Job? = null
+    private val _ready = MutableStateFlow(false)
+    val ready: StateFlow<Boolean> = _ready.asStateFlow()
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -125,52 +133,69 @@ object Store {
      */
     private val undecryptable = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    /**
+     * Starts Store initialization without reading DataStore on the caller's thread.
+     *
+     * The potentially blocking DataStore read, SharedPreferences fallback read, and legacy
+     * migration run on the IO scope. The public Store API remains synchronous: callers can read
+     * and update the in-memory document immediately, while writes are persisted asynchronously.
+     */
     fun init(c: Context) {
+        val context = c.applicationContext
         synchronized(documentLock) {
-            if (::sp.isInitialized) return
-            sp = c.getSharedPreferences("lumora", Context.MODE_PRIVATE)
-            fallbackSp = c.getSharedPreferences("lumora_legacy_fallback", Context.MODE_PRIVATE)
-            val legacy = runCatching { LegacyStoreMigration.read(sp) }.getOrDefault(StoreDocument())
-            val hasLegacy = LegacyStoreMigration.hasData(sp)
-            val fallback = readFallback()
-
-            try {
-                val store = PreferenceDataStoreFactory.create(
-                    produceFile = { c.preferencesDataStoreFile(DATA_STORE_FILE) }
-                )
-                dataStore = store
-                val stored = runBlocking { readStoredDocument(store) }
-                when {
-                    stored != null && !stored.isEmpty() -> {
-                        document = stored
-                        dataStoreHealthy = true
-                        if (hasLegacy && stored == legacy) {
-                            saveFallback(stored)
-                            sp.edit().clear().commit()
-                        }
-                    }
-
-                    hasLegacy -> migrateLegacy(legacy, store)
-
-                    fallback != null -> {
-                        document = fallback
-                        dataStoreHealthy = true
-                        if (stored == null) persistNow()
-                    }
-
-                    else -> {
-                        document = stored ?: StoreDocument()
-                        dataStoreHealthy = true
-                        if (stored == null) persistNow()
-                    }
-                }
-            } catch (error: Exception) {
-                // A broken DataStore must not strand an existing account. The fallback snapshot is
-                // kept in a separate SharedPreferences file for one version of safety.
-                dataStoreHealthy = false
-                document = fallback ?: legacy
-                Timber.w(error, "Lumora DataStore unavailable; using migration fallback")
+            if (!::sp.isInitialized) {
+                sp = context.getSharedPreferences("lumora", Context.MODE_PRIVATE)
+                fallbackSp = context.getSharedPreferences("lumora_legacy_fallback", Context.MODE_PRIVATE)
             }
+            if (initializationJob == null) {
+                initializationJob = writeScope.launch { initialize(context) }
+            }
+        }
+    }
+
+    private suspend fun initialize(context: Context) {
+        val legacy = runCatching { LegacyStoreMigration.read(sp) }.getOrDefault(StoreDocument())
+        val fallback = readFallback()
+        val versionAtStart = synchronized(documentLock) { documentVersion }
+
+        try {
+            val store = PreferenceDataStoreFactory.create(
+                produceFile = { context.preferencesDataStoreFile(DATA_STORE_FILE) }
+            )
+            dataStore = store
+            val stored = readStoredDocument(store)
+            val changedBeforeReady = synchronized(documentLock) { documentVersion != versionAtStart }
+            val selected = if (changedBeforeReady) snapshot() else {
+                chooseStoreDocument(stored, fallback, legacy)
+            }
+
+            synchronized(documentLock) {
+                document = selected
+            }
+
+            var healthy = stored != null
+            if (stored != selected) {
+                writeMutex.withLock {
+                    healthy = writeDataStore(selected) &&
+                        readStoredDocument(store) == selected
+                    saveFallback(selected)
+                }
+            } else {
+                saveFallback(selected)
+            }
+            dataStoreHealthy = healthy
+        } catch (error: Exception) {
+            // A broken DataStore must not strand an existing account. The fallback snapshot is
+            // kept in a separate SharedPreferences file for one version of safety. The original
+            // legacy preferences are intentionally never deleted.
+            dataStoreHealthy = false
+            synchronized(documentLock) {
+                if (documentVersion == versionAtStart) document = fallback?.takeIf { !it.isEmpty() } ?: legacy
+            }
+            saveFallback(snapshot())
+            Timber.w(error, "Lumora DataStore unavailable; using migration fallback")
+        } finally {
+            _ready.value = true
         }
     }
 
@@ -188,25 +213,18 @@ object Store {
             null
         }
 
-    private fun migrateLegacy(legacy: StoreDocument, store: DataStore<Preferences>) {
-        document = legacy
-        dataStoreHealthy = true
-        val verified = runBlocking {
-            writeMutex.withLock {
-                val written = writeDataStore(legacy)
-                written && readStoredDocument(store) == legacy
-            }
-        }
-        if (verified) {
-            saveFallback(legacy)
-            // Only remove old keys after a read-back equality check. The separate fallback copy is
-            // retained so the next version can recover if the new file later becomes unreadable.
-            sp.edit().clear().commit()
-        } else {
-            dataStoreHealthy = false
-            saveFallback(legacy)
-        }
-    }
+    /**
+     * Selects the first usable snapshot in the compatibility chain. Empty snapshots do not hide
+     * older data, which is important when a previous migration only created an empty file.
+     */
+    internal fun chooseStoreDocument(
+        dataStoreDocument: StoreDocument?,
+        fallbackDocument: StoreDocument?,
+        legacyDocument: StoreDocument
+    ): StoreDocument =
+        dataStoreDocument?.takeIf { !it.isEmpty() }
+            ?: fallbackDocument?.takeIf { !it.isEmpty() }
+            ?: legacyDocument
 
     private suspend fun writeDataStore(snapshot: StoreDocument): Boolean {
         val store = dataStore ?: return false
@@ -232,23 +250,36 @@ object Store {
     private fun update(transform: (StoreDocument) -> StoreDocument) {
         synchronized(documentLock) {
             document = transform(document)
+            documentVersion++
         }
     }
 
+    /**
+     * Kept as a synchronous API for callers that need the old method name. Disk I/O is queued;
+     * [flushBlocking] is reserved for lifecycle shutdown paths.
+     */
     private fun persistNow() {
-        val snapshot = snapshot()
-        runBlocking {
+        persistAsync()
+    }
+
+    private fun persistAsync() {
+        writeScope.launch {
+            initializationJob?.join()
             writeMutex.withLock {
+                val snapshot = snapshot()
                 writeDataStore(snapshot)
                 saveFallback(snapshot)
             }
         }
     }
 
-    private fun persistAsync() {
-        writeScope.launch {
-            val snapshot = snapshot()
+    /** Flushes the latest in-memory snapshot for a lifecycle stop/pause when process death is likely. */
+    fun flushBlocking() {
+        if (!::sp.isInitialized) return
+        runBlocking {
+            initializationJob?.join()
             writeMutex.withLock {
+                val snapshot = snapshot()
                 writeDataStore(snapshot)
                 saveFallback(snapshot)
             }
@@ -276,8 +307,8 @@ object Store {
             StoredSource.from(it, pass, mac)
         }
         update { it.copy(sources = stored) }
-        // The old implementation used commit here because adding an account must survive an
-        // immediate process death. Keep that guarantee for the DataStore-backed implementation.
+        // Keep the public operation synchronous in memory; the write is queued and flushed from
+        // the activity stop path when process death is likely.
         persistNow()
     }
 
@@ -338,7 +369,7 @@ object Store {
 
     /** Copies old global lists into per-source lists once, without changing getter semantics. */
     fun migrate(srcId: String) {
-        if (srcId.isBlank() || !ready()) return
+        if (srcId.isBlank() || !isReady()) return
         val stored = snapshot()
         var changed = false
         val favorites = if (stored.favoritesBySource.containsKey(srcId)) {
@@ -365,8 +396,11 @@ object Store {
         }
     }
 
-    /** True once [init] has run; used to fail gracefully instead of crashing. */
-    fun ready(): Boolean = ::sp.isInitialized
+    /** True once the asynchronous DataStore/fallback selection has completed. */
+    fun isReady(): Boolean = ready.value
+
+    /** True after the application has scheduled Store initialization. */
+    fun isInitialized(): Boolean = ::sp.isInitialized
 
     /** Removes every per-source list and strips the source from legacy global lists. */
     fun removeSourceData(srcId: String) {
@@ -421,7 +455,7 @@ object Store {
         persistAsync()
     }
 
-    /** Synchronous write, so the value is on disk when this returns (used for pairing data). */
+    /** Synchronous in-memory update; the disk write is queued and lifecycle-flushed if needed. */
     fun putStringNow(k: String, v: String) {
         update { it.copy(strings = it.strings + (k to v), booleans = it.booleans - k) }
         persistNow()
@@ -450,7 +484,7 @@ object Store {
 
     /** Replaces playlist-editor preferences from a backup. */
     fun restorePlaylistCustomization(data: JSONObject) {
-        if (!ready()) return
+        if (!isReady()) return
         val hidden = data.optJSONObject("hiddenGroups") ?: JSONObject()
         val renamed = data.optJSONObject("renamedItems") ?: JSONObject()
         val current = snapshot().strings.toMutableMap()

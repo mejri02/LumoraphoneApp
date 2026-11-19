@@ -5,9 +5,6 @@ package com.lumora.player
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
 
-import android.app.Activity
-import android.content.pm.ActivityInfo
-import android.graphics.drawable.ColorDrawable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,9 +32,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import coil3.compose.AsyncImage
 
 @Composable
@@ -48,7 +42,7 @@ fun DetailScreen(
     onOpenPlayer: () -> Unit = {},
     onExitPlayer: () -> Unit = {}
 ) {
-    val act = LocalContext.current as Activity
+    val act = LocalContext.current.findActivity() ?: return
     val adaptiveInfo = androidx.compose.material3.adaptive.currentWindowAdaptiveInfo()
     val expandedWindow = adaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(
         androidx.window.core.layout.WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND
@@ -60,7 +54,7 @@ fun DetailScreen(
     fun toggleFull() {
         if (full) {
             vm.full = false
-            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            act.restorePortraitOrientation()
             if (fullscreenRoute) onExitPlayer()
         } else {
             onOpenPlayer()
@@ -68,44 +62,14 @@ fun DetailScreen(
     }
 
     DisposableEffect(full) {
-        val w = act.window
-        val c = WindowCompat.getInsetsController(w, w.decorView)
-        val previousBackground = w.decorView.background
-        val previousCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 28) {
-            w.attributes.layoutInDisplayCutoutMode
-        } else {
-            null
-        }
+        val immersive = ImmersiveState(act)
         if (full) {
-            WindowCompat.setDecorFitsSystemWindows(w, false)
-            c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            c.hide(WindowInsetsCompat.Type.systemBars())
-            w.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
-            if (android.os.Build.VERSION.SDK_INT >= 28) {
-                w.attributes = w.attributes.apply {
-                    layoutInDisplayCutoutMode =
-                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-            }
+            immersive.enter()
         } else {
-            // MainActivity uses edge-to-edge for the normal UI as well. Explicitly restore
-            // the normal window state after fullscreen so a subsequent screen is not left
-            // with fullscreen's hidden bars or cutout configuration.
-            WindowCompat.setDecorFitsSystemWindows(w, false)
-            c.show(WindowInsetsCompat.Type.systemBars())
+            // Edge-to-edge is the normal UI state; make sure bars are visible after fullscreen.
+            immersive.exit()
         }
-        onDispose {
-            if (full) {
-                c.show(WindowInsetsCompat.Type.systemBars())
-                WindowCompat.setDecorFitsSystemWindows(w, false)
-                w.setBackgroundDrawable(previousBackground)
-                if (previousCutoutMode != null) {
-                    w.attributes = w.attributes.apply {
-                        layoutInDisplayCutoutMode = previousCutoutMode
-                    }
-                }
-            }
-        }
+        onDispose { if (full) immersive.exit() }
     }
 
     BackHandler(enabled = !vm.pip) {

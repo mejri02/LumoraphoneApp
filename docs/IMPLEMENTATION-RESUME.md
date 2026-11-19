@@ -8,13 +8,21 @@
 - Phase 2 localization/language selection was intentionally skipped at the
   user's request.
 - `legacy/` and `tv-app-source/` are archived under `archive/`.
-- The debug APK is published in the GitHub Release `debug` after successful
-  debug workflow runs.
+- The signed release APK is published in the GitHub Release `latest` after the
+  signed-release workflow completes on `improvements`.
 
 ## Current bug-fix batch
 
 ### Done
 
+- Moved Store initialization off the main thread and exposed `Store.ready`; the splash now waits
+  for DataStore/fallback/legacy selection before creating AppVM.
+- Preserved the DataStore → SharedPreferences fallback → legacy chain without deleting old keys;
+  regular writes are asynchronous and lifecycle stop performs the blocking flush.
+- Applied the patched inset/orientation/catalog changes from `LumoraphoneApp-patched.zip`.
+- Audited status-bar ownership for downloads, settings, playlist editor, and detail headers; each
+  non-base screen applies the top inset once.
+- Added JVM coverage for migration source ordering and orientation request deduplication.
 - Kept the fullscreen player route stable while live channels are changed.
 - Reused the existing ExoPlayer for same-source live zapping by replacing its
   media item instead of releasing/recreating the player.
@@ -29,23 +37,23 @@
 
 ### Half done
 
-- The code changes are complete locally, but this batch still needs the local
-  static-analysis/compile attempts, one reviewed commit, one push to
-  `improvements`, a green CI run, and a fresh debug APK release.
-- The exact local Android SDK is present, but this ARM host cannot run the
-  SDK's x86-64 AAPT2 binary; local Android resource/Kotlin compilation and
-  JVM test execution are therefore blocked at resource processing.
+- The code changes are complete locally, but this batch still needs one reviewed
+  commit, one push to `improvements`, a green CI run, and a fresh signed APK
+  release.
+- The prescribed local `compileDebugKotlin -x processDebugResources` attempt
+  reached KSP but was blocked because the skipped resource task did not produce
+  `processDebugResources/R.jar`; GitHub Actions remains the compiler.
 - Device-only behavior still needs the manual checks in `docs/MANUAL_QA.md`.
 
 ### Next
 
-1. Run detekt, ktlint, and `:app:compileDebugKotlin` with
-   `ANDROID_HOME=/root/android-sdk`.
-2. Fix any compile/static-analysis errors without changing unrelated behavior.
-3. Review the complete diff, commit once, push once to `improvements`, and wait
-   for the build job and debug APK workflow.
-4. Confirm `Lumora-debug.apk` is present in the `debug` GitHub Release.
-5. Open a pull request from `improvements` to `main`, wait for required checks,
+1. Review the complete diff and source compile changes without changing
+   unrelated behavior.
+2. Commit once, push once to `improvements`, and wait for the build job and
+   signed APK workflow.
+3. Confirm `Lumora-latest.apk` is present in the `latest` GitHub Release and
+   passes `apksigner verify`.
+4. Open a pull request from `improvements` to `main`, wait for required checks,
    and merge it only after the final review.
 
 ## Known local limitation

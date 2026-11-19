@@ -102,4 +102,15 @@ class StoreMigrationTest {
         preferences.edit().putString("pin", "hashed-pin").commit()
         assertTrue(LegacyStoreMigration.hasData(preferences))
     }
+
+    @Test
+    fun migrationSelectionPrefersDataStoreThenFallbackThenLegacy() {
+        val legacy = StoreDocument(strings = mapOf("selected" to "legacy"))
+        val fallback = StoreDocument(strings = mapOf("selected" to "fallback"))
+        val dataStore = StoreDocument(strings = mapOf("selected" to "datastore"))
+
+        assertEquals(dataStore, Store.chooseStoreDocument(dataStore, fallback, legacy))
+        assertEquals(fallback, Store.chooseStoreDocument(null, fallback, legacy))
+        assertEquals(legacy, Store.chooseStoreDocument(StoreDocument(), StoreDocument(), legacy))
+    }
 }

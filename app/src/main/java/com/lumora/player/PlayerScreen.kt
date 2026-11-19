@@ -27,7 +27,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import android.app.Activity
 import android.net.Uri
 import java.io.File
 import java.util.Locale
@@ -233,7 +232,7 @@ fun PlayerPane(
             var dragActive by remember { mutableStateOf(false) }
             var hideIndicatorToken by remember { mutableIntStateOf(0) }
             val audioManager = remember(ctx) { ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager }
-            val activityWindow = remember(ctx) { (ctx as? Activity)?.window }
+            val activityWindow = remember(ctx) { ctx.findActivity()?.window }
 
             LaunchedEffect(hideIndicatorToken, dragActive) {
                 if (hideIndicatorToken > 0 && !dragActive) {
@@ -385,7 +384,7 @@ fun PlayerPane(
                     vm.cast(req, if (live) 0L else exo.currentPosition / 1000, true)
                 }
                 CtrlBtn(Icons.Default.PictureInPictureAlt, "PiP", 40) {
-                    (ctx as? MainActivity)?.enterPip()
+                    (ctx.findActivity() as? MainActivity)?.enterPip()
                 }
             }
 

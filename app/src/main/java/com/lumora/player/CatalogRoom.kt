@@ -15,7 +15,12 @@ import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Room
 import androidx.room.Transaction
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -289,16 +294,15 @@ class RoomCatalogStorage @Inject constructor(
 ) : CatalogStorage {
     private val roomUnavailable = AtomicBoolean(false)
 
-    init {
-        runCatching {
-            runBlocking(Dispatchers.IO) { migrateLegacyCatalogs() }
-        }.onFailure {
-            roomUnavailable.set(true)
-        }
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // The legacy -> Room import runs off the main thread; every Room access waits for it.
+    private val migration: Job = ioScope.launch {
+        runCatching { migrateLegacyCatalogs() }.onFailure { roomUnavailable.set(true) }
     }
 
     override fun time(sourceKey: String, kind: String): Long {
-        if (roomUnavailable.get()) return fallbackTime(sourceKey, kind)
+        if (roomUnavailable.get() || !migration.isCompleted) return fallbackTime(sourceKey, kind)
         return runCatching {
             runBlocking(Dispatchers.IO) { database.catalogDao().snapshotTime(sourceKey, kind) ?: 0L }
         }.getOrElse {
@@ -308,6 +312,7 @@ class RoomCatalogStorage @Inject constructor(
     }
 
     override suspend fun read(sourceKey: String, kind: String): List<Item>? {
+        migration.join()
         if (roomUnavailable.get()) return fallbackRead(sourceKey, kind)
         return runCatching {
             val dao = database.catalogDao()
@@ -324,6 +329,7 @@ class RoomCatalogStorage @Inject constructor(
     }
 
     override suspend fun write(sourceKey: String, kind: String, items: List<Item>) {
+        migration.join()
         if (roomUnavailable.get()) {
             cache.write(sourceKey, kind, items)
             cache.writeFallback(sourceKey, kind, items)
@@ -341,23 +347,30 @@ class RoomCatalogStorage @Inject constructor(
     }
 
     override fun clear() {
-        if (!roomUnavailable.get()) {
-            runCatching { runBlocking(Dispatchers.IO) { database.catalogDao().clear() } }
-                .onFailure { roomUnavailable.set(true) }
+        ioScope.launch {
+            migration.join()
+            if (!roomUnavailable.get()) {
+                runCatching { database.catalogDao().clear() }.onFailure { roomUnavailable.set(true) }
+            }
         }
         cache.clear()
     }
 
     override fun clearSource(sourceKey: String) {
-        if (!roomUnavailable.get()) {
-            runCatching {
-                runBlocking(Dispatchers.IO) { database.catalogDao().deleteSource(sourceKey) }
-            }.onFailure { roomUnavailable.set(true) }
+        ioScope.launch {
+            migration.join()
+            if (!roomUnavailable.get()) {
+                runCatching { database.catalogDao().deleteSource(sourceKey) }
+                    .onFailure { roomUnavailable.set(true) }
+            }
         }
         cache.clearSource(sourceKey)
     }
 
     private suspend fun migrateLegacyCatalogs() {
+        // Store is initialized asynchronously during Application.onCreate. Do not snapshot the
+        // source list before its DataStore/fallback/legacy ordering has completed.
+        if (Store.isInitialized()) Store.ready.first { it }
         val dao = database.catalogDao()
         if (dao.snapshotCount() > 0) return
         val imported = mutableListOf<Pair<String, String>>()
