@@ -3,7 +3,7 @@ name: Build Lumora APK
 on:
   push:
     branches:
-      - improvements
+      - main
   workflow_dispatch:
 
 permissions:
@@ -89,7 +89,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: Lumora - Latest APK
           body: |
-            Automatically built from the latest commit on `improvements`.
+            Automatically built from the latest commit on `main`.
 
             Download **Lumora-latest.apk** below.
           files: ${{ runner.temp }}/Lumora-latest.apk
