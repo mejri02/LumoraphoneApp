@@ -4,9 +4,9 @@
 
 - Repository: `/root/me/repo`, branch: `improvements`.
 - Current work: Phase 7d, Room-backed catalog storage and Paging migration.
-- Latest pushed commit: `6b419fb` (`Return cached catalog errors explicitly`).
-- Latest CI run: [44450297849](https://github.com/mejri02/LumoraphoneApp/actions/runs/44450297849), green after the catalog compilation fixes.
-- Latest debug APK run: [44450297758](https://github.com/mejri02/LumoraphoneApp/actions/runs/44450297758), green and published `Lumora-debug.apk` to the `debug` GitHub Release.
+- Latest pushed commit: `6556060` (`Wire catalog and search through Room paging`).
+- Latest CI run: [44452849106](https://github.com/mejri02/LumoraphoneApp/actions/runs/44452849106), failed at Kotlin compilation because the new paging search helper used `Modifier.weight` outside a `ColumnScope`. The fix is in the working tree.
+- Latest debug APK run: [44452849314](https://github.com/mejri02/LumoraphoneApp/actions/runs/44452849314), failed at the same Kotlin compilation error.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -91,4 +91,4 @@
 - Local `ANDROID_HOME=/root/android-sdk ANDROID_SDK_ROOT=/root/android-sdk ./gradlew :app:kspDebugKotlin` was attempted for Phase 7b. It also stopped at `:app:processDebugResources`: the SDK's AAPT2 binary is x86-64 and cannot start on this `aarch64` host; no local compile or unit-test pass is claimed.
 - Do not claim a local Android build/test pass unless a new attempt actually succeeds.
 - Local verification for the current 7c changes: Android unit tests could not run because AAPT2 in `/root/android-sdk` is x86-64 while this host is AArch64. `:app:detekt` and `:app:runKtlintCheckOverMainSourceSet` were rerun successfully; the existing test-source ktlint task reports pre-existing style findings.
-- Latest local verification: `detekt` completed with zero findings. The local `:app:compileDebugKotlin` attempt could not reach Kotlin source compilation because AAPT2 failed on this AArch64 host. GitHub CI is the compiler for the current Paging UI changes.
+- Latest local verification: `detekt` and main-source ktlint completed successfully. The local `:app:testDebugUnitTest` attempt could not reach Kotlin source compilation because AAPT2 failed on this AArch64 host. GitHub CI is the compiler for the current Paging UI changes.

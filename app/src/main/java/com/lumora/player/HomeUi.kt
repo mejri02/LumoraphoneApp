@@ -691,7 +691,7 @@ fun SearchTab(vm: AppVM) {
         }
         if (q.trim().length < 2) EmptyState(stringResource(R.string.home_search_everything), "Type at least 2 letters")
         else if (usePagingSearch && source != null) {
-            PagingSearchResults(vm, source, dq, tab, { tab = it }, navigator)
+            PagingSearchResults(vm, source, dq, tab, { tab = it }, navigator, Modifier.weight(1f))
         } else {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 tabs.forEach { (k, label, n) ->
@@ -743,7 +743,8 @@ private fun PagingSearchResults(
     query: String,
     selectedTab: String,
     onTabSelected: (String) -> Unit,
-    navigator: AppNavigator
+    navigator: AppNavigator,
+    modifier: Modifier
 ) {
     val live = vm.catalogSearchPaging(source, "live", query).collectAsLazyPagingItems()
     val vod = vm.catalogSearchPaging(source, "vod", query).collectAsLazyPagingItems()
@@ -785,7 +786,7 @@ private fun PagingSearchResults(
     }
     if (selectedItems != null) {
         if (selectedItems.itemCount == 0 && selectedItems.loadState.refresh is LoadState.Loading) {
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
         } else if (selectedItems.itemCount == 0) {
@@ -795,12 +796,12 @@ private fun PagingSearchResults(
                 illustration = R.drawable.empty_results
             )
         } else {
-            PagingSearchList(vm, selectedItems, Modifier.weight(1f), navigator)
+            PagingSearchList(vm, selectedItems, modifier, navigator)
         }
     } else {
         val total = vod.itemCount + series.itemCount + live.itemCount
         if (total == 0 && listOf(vod, series, live).all { it.loadState.refresh is LoadState.Loading }) {
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
         } else if (total == 0) {
@@ -812,7 +813,7 @@ private fun PagingSearchResults(
         } else {
             val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             LazyColumn(
-                Modifier.fillMaxWidth().weight(1f).restoreChildFocus(),
+                modifier.fillMaxWidth().restoreChildFocus(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + nav),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
