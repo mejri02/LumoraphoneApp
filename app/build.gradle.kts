@@ -100,6 +100,9 @@ dependencies {
 
     val bom = platform("androidx.compose:compose-bom:2026.06.00")
     implementation(bom)
+    testImplementation(bom)
+    androidTestImplementation(bom)
+    debugImplementation(bom)
     implementation("androidx.core:core-ktx:1.18.0")
     compileOnly("androidx.annotation:annotation-experimental:1.4.1")
     implementation("androidx.activity:activity-compose:1.13.0")
