@@ -744,24 +744,43 @@ class AppVM @Inject constructor(
 
     fun canStep(delta: Int): Boolean {
         val cur = playing?.item ?: return false
-        val i = playList.indexOfFirst { x -> x.id == cur.id }
-        return i >= 0 && (i + delta) in playList.indices
+        val channels = liveQueue(cur)
+        val i = channels.indexOfFirst { x -> x.key == cur.key }
+        return steppedIndex(channels.size, i, delta) != null
     }
 
     fun step(delta: Int) {
         val cur = playing?.item ?: return
-        val i = playList.indexOfFirst { x -> x.id == cur.id }
-        val n = playList.getOrNull(i + delta) ?: return
+        val channels = liveQueue(cur)
+        val i = channels.indexOfFirst { x -> x.key == cur.key }
+        val next = steppedIndex(channels.size, i, delta) ?: return
+        val n = channels[next]
         zapTo(n)
     }
 
     fun zapTo(n: Item) {
-        val d = detail ?: return
-        if (n.kind == "ep") playEpisode(d, n) else {
+        if (n.kind == "ep") {
+            val d = detail ?: return
+            playEpisode(d, n)
+        } else {
             detail = n
             meta = null
+            if (n.kind == "live") playList = liveQueue(n)
             play(n)
         }
+    }
+
+    private fun liveQueue(item: Item): List<Item> {
+        val current = playList.filter {
+            it.kind == "live" && it.group == item.group && it.srcId == item.srcId
+        }
+        val catalogQueue = sortItems(
+            catalog["live"].orEmpty().filter {
+                it.srcId == item.srcId && it.group == item.group && isItemVisible(it)
+            }
+        ).map(::displayItem)
+        if (catalogQueue.any { it.key == item.key }) return catalogQueue
+        return current
     }
 
     /** Sends to the TV when "Play on TV" is on and a TV is linked; otherwise plays on this phone. */

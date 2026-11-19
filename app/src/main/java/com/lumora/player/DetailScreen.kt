@@ -7,8 +7,6 @@ import androidx.compose.ui.res.pluralStringResource
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
-import android.os.Handler
-import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,14 +54,12 @@ fun DetailScreen(
     )
     val req = vm.playing
     val full = req != null && vm.full
-    val handler = remember { Handler(Looper.getMainLooper()) }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     fun toggleFull() {
         if (full) {
             vm.full = false
-            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            handler.postDelayed({ act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }, 1500)
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             if (fullscreenRoute) onExitPlayer()
         } else {
             vm.full = true
@@ -87,11 +83,10 @@ fun DetailScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            handler.removeCallbacksAndMessages(null)
             // A route transition from DetailRoute to PlayerRoute briefly disposes the
             // detail instance while another DetailScreen remains in fullscreen. Avoid
             // undoing the new route's orientation/inset state during that transition.
-            if (!fullscreenRoute) {
+            if (!fullscreenRoute && !vm.full) {
                 act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 val w = act.window
                 WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars())

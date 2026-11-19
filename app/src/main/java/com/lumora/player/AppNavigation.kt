@@ -440,9 +440,19 @@ fun Root(vm: AppVM) {
                         }
                         composable<DetailRoute> { backStackEntry ->
                             val route = backStackEntry.toRoute<DetailRoute>()
-                            val item = vm.detail?.takeIf { it.key == route.itemKey }
+                            val currentDetail = vm.detail
+                            val item = currentDetail?.takeIf { it.key == route.itemKey }
                             if (item != null) {
                                 DetailScreen(vm, item, onOpenPlayer = { openRoute(PlayerRoute) })
+                            } else if (currentDetail != null && !route.offline) {
+                                // zapTo() updates the compatibility VM state immediately. Keep the
+                                // typed route in sync instead of resolving the previous channel again.
+                                LaunchedEffect(currentDetail.key, route.itemKey) {
+                                    navController.popBackStack()
+                                    navController.navigate(DetailRoute(currentDetail.key)) {
+                                        launchSingleTop = true
+                                    }
+                                }
                             } else {
                                 LaunchedEffect(route.itemKey) {
                                     if (route.offline) {
