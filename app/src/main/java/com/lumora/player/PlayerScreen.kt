@@ -59,7 +59,11 @@ fun fmtTime(ms: Long): String {
 
 @Composable
 private fun CtrlBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, size: Int = 44, enabled: Boolean = true, onClick: () -> Unit) {
-    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(size.dp)) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(size.dp).clip(CircleShape).background(Color(0x33000000))
+    ) {
         Icon(icon, desc, tint = if (enabled) Color.White else Color(0x55FFFFFF), modifier = Modifier.size((size * 0.62f).dp))
     }
 }
@@ -436,50 +440,123 @@ fun PlayerPane(
                         )
                     )
                 }
-                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (live) {
-                        Text(stringResource(R.string.player_live), color = Color.White, fontSize = MaterialTheme.typography.bodySmall.fontSize, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFE5173F)).padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                        CtrlBtn(
-                            if (showChannelList) Icons.Default.Close else Icons.Default.List,
-                            stringResource(if (showChannelList) R.string.player_close_channel_list else R.string.player_open_channel_list),
-                            40
-                        ) { showChannelList = !showChannelList; show = true }
-                        currentProgramme?.let { cp ->
+                if (full) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (live) {
                             Text(
-                                cp.title, color = Color.White, fontSize = MaterialTheme.typography.bodySmall.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 8.dp).weight(1f, fill = false)
+                                stringResource(R.string.player_live),
+                                color = Color.White,
+                                fontSize = MaterialTheme.typography.labelSmall.fontSize,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clip(RoundedCornerShape(7.dp))
+                                    .background(Color(0xFFE5173F)).padding(horizontal = 9.dp, vertical = 5.dp)
+                            )
+                            currentProgramme?.let { cp ->
+                                Text(
+                                    cp.title,
+                                    color = Color.White,
+                                    fontSize = MaterialTheme.typography.bodySmall.fontSize,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = 10.dp).weight(1f)
+                                )
+                            }
+                        } else {
+                            val shownPos = drag?.let { (it * dur).toLong() } ?: pos
+                            Text(
+                                fmtTime(shownPos) + " / " + fmtTime(dur),
+                                color = Color.White,
+                                fontSize = MaterialTheme.typography.bodySmall.fontSize,
+                                fontWeight = FontWeight.Medium
                             )
                         }
-                    } else {
-                        val shownPos = drag?.let { (it * dur).toLong() } ?: pos
-                        Text(fmtTime(shownPos) + " / " + fmtTime(dur), color = Color.White, fontSize = MaterialTheme.typography.bodySmall.fontSize)
+                        Spacer(Modifier.weight(1f))
+                        if (live) {
+                            TextButton(
+                                onClick = { showChannelList = !showChannelList; show = true },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                            ) {
+                                Icon(if (showChannelList) Icons.Default.Close else Icons.Default.List, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(stringResource(R.string.player_channel_list))
+                            }
+                        } else {
+                            TextButton(
+                                onClick = { vm.cycleSpeed(); tick++ },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                            ) { Text(vm.speedLabel(), color = Color.White, fontWeight = FontWeight.SemiBold) }
+                        }
                     }
-                    Spacer(Modifier.weight(1f))
-                    if (!live) TextButton(
-                        onClick = {
-                            vm.cycleSpeed()
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                            .background(Color(0x55000000)).padding(horizontal = 4.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (guideOk) CtrlBtn(Icons.Default.Schedule, "Guide", 40) { showGuide = true; show = true }
+                        CtrlBtn(Icons.Default.Audiotrack, "Audio track", 40) { showAudio = true; show = true }
+                        if (!live) CtrlBtn(Icons.Default.Subtitles, "Subtitles", 40) { showSubtitles = true; show = true }
+                        IconButton(onClick = { showSleep = true; show = true }, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Default.Timer, "Sleep timer", tint = if (vm.sleepAt > 0L) MaterialTheme.colorScheme.primary else Color.White)
+                        }
+                        CtrlBtn(Icons.Default.AspectRatio, "Aspect", 40) {
+                            vm.cycleAspect()
+                            hint = vm.aspectLabel()
                             tick++
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                    ) { Text(vm.speedLabel(), color = Color.White, fontSize = MaterialTheme.typography.bodyMedium.fontSize) }
-                    if (guideOk) CtrlBtn(Icons.Default.Schedule, "Guide", 40) { showGuide = true; show = true }
-                    CtrlBtn(Icons.Default.Audiotrack, "Audio track", 40) { showAudio = true; show = true }
-                    if (!live) CtrlBtn(Icons.Default.Subtitles, "Subtitles", 40) { showSubtitles = true; show = true }
-                    IconButton(onClick = { showSleep = true; show = true }, modifier = Modifier.size(40.dp)) {
-                        Icon(
-                            Icons.Default.Timer, "Sleep timer",
-                            tint = if (vm.sleepAt > 0L) MaterialTheme.colorScheme.primary else Color.White,
-                            modifier = Modifier.size(25.dp)
-                        )
+                        }
+                        CtrlBtn(Icons.Default.FullscreenExit, "Exit fullscreen", 40) { onToggleFull() }
                     }
-                    CtrlBtn(Icons.Default.AspectRatio, "Aspect", 40) {
-                        vm.cycleAspect()
-                        hint = vm.aspectLabel()
-                        tick++
+                } else {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (live) {
+                            Text(
+                                stringResource(R.string.player_live),
+                                color = Color.White,
+                                fontSize = MaterialTheme.typography.bodySmall.fontSize,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFFE5173F)).padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                            CtrlBtn(
+                                if (showChannelList) Icons.Default.Close else Icons.Default.List,
+                                stringResource(if (showChannelList) R.string.player_close_channel_list else R.string.player_open_channel_list),
+                                40
+                            ) { showChannelList = !showChannelList; show = true }
+                            currentProgramme?.let { cp ->
+                                Text(
+                                    cp.title,
+                                    color = Color.White,
+                                    fontSize = MaterialTheme.typography.bodySmall.fontSize,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = 8.dp).weight(1f, fill = false)
+                                )
+                            }
+                        } else {
+                            val shownPos = drag?.let { (it * dur).toLong() } ?: pos
+                            Text(fmtTime(shownPos) + " / " + fmtTime(dur), color = Color.White, fontSize = MaterialTheme.typography.bodySmall.fontSize)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (!live) TextButton(
+                            onClick = { vm.cycleSpeed(); tick++ },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) { Text(vm.speedLabel(), color = Color.White, fontSize = MaterialTheme.typography.bodyMedium.fontSize) }
+                        if (guideOk) CtrlBtn(Icons.Default.Schedule, "Guide", 40) { showGuide = true; show = true }
+                        CtrlBtn(Icons.Default.Audiotrack, "Audio track", 40) { showAudio = true; show = true }
+                        if (!live) CtrlBtn(Icons.Default.Subtitles, "Subtitles", 40) { showSubtitles = true; show = true }
+                        IconButton(onClick = { showSleep = true; show = true }, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Default.Timer, "Sleep timer", tint = if (vm.sleepAt > 0L) MaterialTheme.colorScheme.primary else Color.White)
+                        }
+                        CtrlBtn(Icons.Default.AspectRatio, "Aspect", 40) {
+                            vm.cycleAspect()
+                            hint = vm.aspectLabel()
+                            tick++
+                        }
+                        CtrlBtn(Icons.Default.Fullscreen, "Fullscreen", 40) { onToggleFull() }
                     }
-                    CtrlBtn(if (full) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, "Fullscreen", 40) { onToggleFull() }
                 }
             }
         }
