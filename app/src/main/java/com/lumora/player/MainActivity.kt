@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.view.WindowCompat
 import dagger.hilt.android.AndroidEntryPoint
 import timber.log.Timber
@@ -73,7 +74,7 @@ class MainActivity : ComponentActivity() {
         }
         ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(PIP_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
         setContent {
-            val storeReady by Store.ready.collectAsState()
+            val storeReady by Store.ready.collectAsStateWithLifecycle()
             val appVm = if (storeReady) vm else null
             val accent = Color(appVm?.accentInt() ?: 0xFFE5173F.toInt())
             val spec = themeAt(appVm?.themeIdx ?: 0, accent)
