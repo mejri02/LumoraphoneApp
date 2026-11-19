@@ -126,7 +126,7 @@ object CatalogCache {
             }
             // An empty but valid file means "this account has no titles of that kind"; it must not
             // force a network refresh on every visit.
-            if (valid) out else null
+            return if (valid) out else null
         } catch (_: Exception) {
             null
         }
