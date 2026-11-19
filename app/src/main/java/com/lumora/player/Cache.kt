@@ -128,7 +128,7 @@ object CatalogCache {
             // force a network refresh on every visit.
             return if (valid) out else null
         } catch (_: Exception) {
-            null
+            return null
         }
     }
 
