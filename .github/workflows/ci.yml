@@ -46,7 +46,7 @@ jobs:
           gradle-version: '8.13'
 
       - name: Assemble and test
-        run: gradle assembleDebug testDebugUnitTest --no-daemon
+        run: gradle assembleDebug testDebugUnitTest :baselineprofile:assembleDebug --no-daemon
 
   static-analysis:
     name: Lint, detekt, and ktlint
