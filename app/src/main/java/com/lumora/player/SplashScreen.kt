@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,7 +41,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 /**
- * The first screen of the app: a dark stage, the animated Lumore mark, the word mark and the
+ * The first screen of the app: a dark stage, the animated Lumora mark, the word mark and the
  * "developed by Mejri02" credit. It dismisses itself after the intro and never blocks playback.
  */
 @Composable
@@ -108,7 +109,7 @@ fun SplashScreen(onDone: () -> Unit) {
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                // Play mark inside an orbit — the same idea as the Lumore launcher icon.
+                // Play mark inside an orbit — the same idea as the Lumora launcher icon.
                 androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
@@ -134,12 +135,12 @@ fun SplashScreen(onDone: () -> Unit) {
 
             // ---- word mark ----
             Text(
-                "LUMORE",
+                "LUMORA",
                 style = TextStyle(
                     brush = Brush.horizontalGradient(
                         listOf(Color.White, Color(0xFFDCE7FF), Color.White)
                     ),
-                    fontSize = 42.sp,
+                    fontSize = MaterialTheme.typography.displayLarge.fontSize,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 8.sp
                 ),
@@ -167,7 +168,7 @@ fun SplashScreen(onDone: () -> Unit) {
             Text(
                 "DEVELOPED BY MEJRI02",
                 color = Color(0xFF9AA0AE),
-                fontSize = 11.sp,
+                fontSize = MaterialTheme.typography.labelSmall.fontSize,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 3.sp,
                 textAlign = TextAlign.Center,
@@ -189,7 +190,7 @@ fun SplashScreen(onDone: () -> Unit) {
             Text(
                 "IPTV PLAYER",
                 color = Color(0xFF565B68),
-                fontSize = 10.sp,
+                fontSize = MaterialTheme.typography.labelSmall.fontSize,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 4.sp
             )

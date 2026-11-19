@@ -1,5 +1,7 @@
 package com.lumora.player
 
+import androidx.compose.ui.res.stringResource
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,17 +47,17 @@ fun PlaylistEditorScreen(vm: AppVM, onClose: () -> Unit) {
         }
     val loading = vm.isLoading(kind)
 
-    Column(Modifier.fillMaxSize().themeBackground().blockTouches().statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().themeBackground().blockTouches().statusBarsPadding().imePadding()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onClose) { Icon(Icons.Default.ArrowBack, "Back") }
+            IconButton(onClick = onClose) { Icon(Icons.Default.ArrowBack, stringResource(R.string.common_back)) }
             Column(Modifier.weight(1f)) {
-                Text("Playlist editor", fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.playlist_editor_title), fontSize = MaterialTheme.typography.titleLarge.fontSize, fontWeight = FontWeight.Bold)
                 Text(
                     vm.src()?.name?.ifBlank { vm.src()?.url.orEmpty() } ?: "No active source",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
@@ -71,19 +73,18 @@ fun PlaylistEditorScreen(vm: AppVM, onClose: () -> Unit) {
         OutlinedTextField(
             value = query, onValueChange = { query = it }, singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            placeholder = { Text("Search categories and channels") },
+            placeholder = { Text(stringResource(R.string.playlist_editor_search)) },
             shape = RoundedCornerShape(16.dp)
         )
-        Text(
-            "Hiding a category affects this source only. Decoder choices are preferences; incompatible codecs may still use another decoder.",
+        Text(stringResource(R.string.playlist_editor_hint),
             Modifier.padding(horizontal = 18.dp, vertical = 5.dp),
-            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+            fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         when {
-            vm.src() == null -> EmptyState("No source selected", "Add a playlist first")
+            vm.src() == null -> EmptyState(stringResource(R.string.playlist_editor_no_source), "Add a playlist first")
             loading && all.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            all.isEmpty() -> EmptyState("No entries loaded", "Try refreshing this playlist", "Refresh", onAction = { vm.load(kind, force = true) })
-            grouped.isEmpty() -> EmptyState("No matches", "Try another search")
+            all.isEmpty() -> EmptyState(stringResource(R.string.playlist_editor_no_entries), "Try refreshing this playlist", "Refresh", onAction = { vm.load(kind, force = true) })
+            grouped.isEmpty() -> EmptyState(stringResource(R.string.playlist_editor_no_matches), "Try another search")
             else -> LazyColumn(
                 Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
@@ -106,9 +107,9 @@ fun PlaylistEditorScreen(vm: AppVM, onClose: () -> Unit) {
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(groupName(group), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${itemsInGroup.size} item(s)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${itemsInGroup.size} item(s)", fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text("Hide", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
+                            Text(stringResource(R.string.common_hide), color = MaterialTheme.colorScheme.primary, fontSize = MaterialTheme.typography.bodyMedium.fontSize)
                             Switch(
                                 checked = hidden,
                                 onCheckedChange = { shouldHide -> vm.setCategoryHidden(kind, group, shouldHide) }
@@ -117,7 +118,7 @@ fun PlaylistEditorScreen(vm: AppVM, onClose: () -> Unit) {
                         if (expanded) {
                             if (kind == "live") {
                                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                                    Text("Decoder preference", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(stringResource(R.string.playlist_editor_decoder), fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     val mode = vm.decoderMode(group)
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         listOf("auto" to "Auto", "hardware" to "HW", "software" to "SW").forEach { (value, label) ->
@@ -125,7 +126,7 @@ fun PlaylistEditorScreen(vm: AppVM, onClose: () -> Unit) {
                                                 selected = mode == value,
                                                 onClick = { vm.setDecoderMode(group, value) },
                                                 enabled = vm.smartDecoderOn,
-                                                label = { Text(label, fontSize = 11.sp) }
+                                                label = { Text(label, fontSize = MaterialTheme.typography.labelSmall.fontSize) }
                                             )
                                         }
                                     }
@@ -143,7 +144,7 @@ fun PlaylistEditorScreen(vm: AppVM, onClose: () -> Unit) {
                                     Text(
                                         shown.name, Modifier.weight(1f),
                                         maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        fontSize = 13.sp
+                                        fontSize = MaterialTheme.typography.bodyMedium.fontSize
                                     )
                                     IconButton(onClick = { renameTarget = item; renameText = shown.name }) {
                                         Icon(Icons.Default.Edit, "Rename ${shown.name}")
@@ -154,7 +155,7 @@ fun PlaylistEditorScreen(vm: AppVM, onClose: () -> Unit) {
                                 Text(
                                     "Showing the first 500 entries in this category.",
                                     Modifier.padding(start = 14.dp, bottom = 10.dp),
-                                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    fontSize = MaterialTheme.typography.labelSmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -167,22 +168,22 @@ fun PlaylistEditorScreen(vm: AppVM, onClose: () -> Unit) {
     renameTarget?.let { item ->
         AlertDialog(
             onDismissRequest = { renameTarget = null },
-            title = { Text("Rename item") },
+            title = { Text(stringResource(R.string.playlist_editor_rename)) },
             text = {
                 OutlinedTextField(
                     value = renameText,
                     onValueChange = { renameText = it.take(100) },
                     singleLine = true,
-                    label = { Text("Display name") }
+                    label = { Text(stringResource(R.string.playlist_editor_display_name)) }
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     vm.setChannelName(item, renameText)
                     renameTarget = null
-                }) { Text("Save") }
+                }) { Text(stringResource(R.string.common_save)) }
             },
-            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text(stringResource(R.string.common_cancel)) } }
         )
     }
 }

@@ -2,6 +2,9 @@
 
 package com.lumora.player
 
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
+
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -18,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -29,11 +33,20 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
+import androidx.paging.LoadState
+import androidx.paging.compose.collectAsLazyPagingItems
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
@@ -41,7 +54,13 @@ import kotlin.coroutines.coroutineContext
 // ======================= HOME =======================
 
 @Composable
-fun HomeTab(vm: AppVM, onSeeAll: () -> Unit, onFavorites: () -> Unit, onAddSource: () -> Unit) {
+fun HomeTab(
+    vm: AppVM,
+    onSeeAll: () -> Unit,
+    onFavorites: () -> Unit,
+    onAddSource: () -> Unit,
+    onOpenCatalog: (String) -> Unit
+) {
     LaunchedEffect(vm.activeSrc) {
         vm.load("live")
         vm.load("vod")
@@ -50,7 +69,7 @@ fun HomeTab(vm: AppVM, onSeeAll: () -> Unit, onFavorites: () -> Unit, onAddSourc
     when (currentLayout()) {
         UiLayout.CINEMA -> HomeCinema(vm, onSeeAll, onAddSource)
         UiLayout.GLASS -> HomeGlass(vm, onSeeAll, onAddSource)
-        UiLayout.NEON -> HomeNeon(vm, onSeeAll, onFavorites, onAddSource)
+        UiLayout.NEON -> HomeNeon(vm, onSeeAll, onFavorites, onAddSource, onOpenCatalog)
         else -> HomeClassic(vm, onSeeAll, onAddSource)
     }
 }
@@ -99,6 +118,7 @@ private fun homeData(vm: AppVM): HomeData {
 
 @Composable
 private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) {
+    val navigator = LocalAppNavigator.current
     val h = homeData(vm)
     val cw = h.cw
     val channels = h.channels
@@ -106,7 +126,7 @@ private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit
     val shows = h.shows
     val busy = vm.isLoading("live") || vm.isLoading("vod") || vm.isLoading("series")
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(Modifier.fillMaxSize().restoreChildFocus(), contentPadding = PaddingValues(bottom = 24.dp)) {
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp)) }
         if (vm.sources.isEmpty()) item {
             Column(
@@ -114,9 +134,9 @@ private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit
                     .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), accent2().copy(alpha = 0.25f))))
                     .padding(22.dp)
             ) {
-                Text("Welcome to Lumore", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("Add your Xtream, Stalker or M3U source to start watching.", Modifier.padding(top = 6.dp, bottom = 14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = onAddSource) { Text("Add source") }
+                Text(stringResource(R.string.home_welcome), fontSize = MaterialTheme.typography.titleLarge.fontSize, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.home_add_source_description), Modifier.padding(top = 6.dp, bottom = 14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = onAddSource) { Text(stringResource(R.string.source_add_title)) }
             }
         }
         if (cw.isNotEmpty()) {
@@ -129,7 +149,7 @@ private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit
                             modifier = Modifier.width(128.dp),
                             ratio = 2f / 3f,
                             progress = if (p.dur > 0) p.pos.toFloat() / p.dur.toFloat() else 0f,
-                            onClick = { vm.open(p.item, auto = true) },
+                            onClick = { navigator.openItem(p.item, true) },
                             onLong = { vm.actionItem = p.item }
                         )
                     }
@@ -143,7 +163,7 @@ private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit
                     items(channels) { ch ->
                         PosterCard(
                             item = ch, modifier = Modifier.width(104.dp), ratio = 1f, fav = vm.isFav(ch),
-                            onClick = { vm.open(ch) }, onLong = { vm.actionItem = ch }
+                            onClick = { navigator.openItem(ch, false) }, onLong = { vm.actionItem = ch }
                         )
                     }
                 }
@@ -157,7 +177,7 @@ private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit
                         PosterCard(
                             item = m, modifier = Modifier.width(116.dp), ratio = 2f / 3f,
                             fav = vm.isFav(m), dl = vm.dlInfo[m.key],
-                            onClick = { vm.open(m) }, onLong = { vm.actionItem = m }
+                            onClick = { navigator.openItem(m, false) }, onLong = { vm.actionItem = m }
                         )
                     }
                 }
@@ -170,7 +190,7 @@ private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit
                     items(shows) { m ->
                         PosterCard(
                             item = m, modifier = Modifier.width(116.dp), ratio = 2f / 3f, fav = vm.isFav(m),
-                            onClick = { vm.open(m) }, onLong = { vm.actionItem = m }
+                            onClick = { navigator.openItem(m, false) }, onLong = { vm.actionItem = m }
                         )
                     }
                 }
@@ -195,55 +215,84 @@ fun buildGroups(all: List<Item>, sort: String): List<GroupInfo> {
     return if (sort == "az") list.sortedBy { g -> g.name.lowercase() } else list.sortedByDescending { g -> g.count }
 }
 
-private val tilePalette = listOf(
-    0xFFE5173F to 0xFFFF7A59, 0xFF8B5CF6 to 0xFF3B82F6, 0xFF10B981 to 0xFF06B6D4,
-    0xFFF59E0B to 0xFFEF4444, 0xFFEC4899 to 0xFF8B5CF6, 0xFF3B82F6 to 0xFF22D3EE
-)
-
 @Composable
-private fun GroupCard(g: GroupInfo, kind: String, icon: ImageVector, all: Boolean, locked: Boolean, onClick: () -> Unit) {
-    val pal = tilePalette[(g.name.hashCode() and 0x7fffffff) % tilePalette.size]
+private fun GroupCard(
+    g: GroupInfo,
+    kind: String,
+    icon: ImageVector,
+    all: Boolean,
+    locked: Boolean,
+    pinnedLabel: String? = null,
+    itemModifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val categoryTitle = pinnedLabel ?: if (all) stringResource(R.string.category_all_titles)
+    else g.name.ifBlank { stringResource(R.string.category_uncategorized) }
+    val categoryCount = pluralStringResource(R.plurals.item_count, g.count, g.count)
+    val categoryDescription = listOfNotNull(
+        categoryTitle,
+        g.name.takeIf { pinnedLabel != null && it.isNotBlank() },
+        categoryCount
+    ).joinToString(", ")
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surface).clickable { onClick() }.padding(10.dp),
+        itemModifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 5.dp).clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surface).clickable { onClick() }
+            .tvFocusRing(RoundedCornerShape(20.dp))
+            .clearAndSetSemantics {
+                contentDescription = categoryDescription
+                role = Role.Button
+            }
+            .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             Modifier.size(58.dp).clip(RoundedCornerShape(16.dp))
-                .background(Brush.linearGradient(listOf(Color(pal.first), Color(pal.second)))),
+                .background(
+                    Brush.linearGradient(
+                        listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+                    )
+                ),
             contentAlignment = Alignment.Center
         ) {
             if (!all && !locked && g.logo.isNotEmpty()) {
                 AsyncImage(
-                    model = g.logo, contentDescription = null,
+                    model = g.logo, contentDescription = g.name.ifBlank { stringResource(R.string.category_all_titles) },
                     contentScale = if (kind == "live") ContentScale.Fit else ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().then(if (kind == "live") Modifier.padding(8.dp) else Modifier)
                 )
-                Box(Modifier.fillMaxSize().background(Color(0x22000000)))
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.13f)))
             } else {
-                Icon(if (locked) Icons.Default.Lock else icon, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                Icon(if (locked) Icons.Default.Lock else icon, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(26.dp))
             }
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                if (all) "All titles" else g.name.ifBlank { "Uncategorized" }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                categoryTitle,
+                fontSize = MaterialTheme.typography.bodyLarge.fontSize, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
-            Text("${g.count} items", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+            if (pinnedLabel != null) {
+                Text(g.name, fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(pluralStringResource(R.plurals.item_count, g.count, g.count), fontSize = MaterialTheme.typography.bodyMedium.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
         }
         Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-fun CatalogTab(vm: AppVM) {
+fun CatalogTab(vm: AppVM, requestedKind: String = "vod", onSelectKind: (String) -> Unit = {}) {
+    val navigator = LocalAppNavigator.current
     val kinds = listOf(
-        Triple("live", "Live TV", Icons.Default.LiveTv),
-        Triple("vod", "Movies", Icons.Default.Movie),
-        Triple("series", "Series", Icons.Default.Subscriptions)
+        Triple("live", stringResource(R.string.catalog_live_tv), Icons.Default.LiveTv),
+        Triple("vod", stringResource(R.string.home_movies), Icons.Default.Movie),
+        Triple("series", stringResource(R.string.home_series), Icons.Default.Subscriptions)
     )
-    var k by rememberSaveable { mutableIntStateOf(1) }
+    var k by rememberSaveable { mutableIntStateOf(kinds.indexOfFirst { it.first == requestedKind }.coerceAtLeast(0)) }
+    LaunchedEffect(requestedKind) {
+        k = kinds.indexOfFirst { it.first == requestedKind }.coerceAtLeast(0)
+    }
     var gq by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<String?>(null) }
     val kind = kinds[k].first
@@ -258,24 +307,34 @@ fun CatalogTab(vm: AppVM) {
             if (gq.isBlank()) current else current.filter { g -> g.name.contains(gq.trim(), ignoreCase = true) }
         }
     }
+    val recentlyOpened = remember(groups, kind, vm.activeSrc) {
+        val recentName = vm.recentCategory(kind)
+        groups?.firstOrNull { it.name == recentName }
+    }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
     val loading = vm.isLoading(kind)
     val updated = vm.updatedAt[kind] ?: 0L
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Catalog", fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.home_catalog), fontSize = MaterialTheme.typography.headlineMedium.fontSize, fontWeight = FontWeight.Bold)
                 Text(
                     when {
                         loading && all.isNotEmpty() -> "Updating…"
-                        updated > 0L -> "Updated " + DateUtils.getRelativeTimeSpanString(updated, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+                        updated > 0L -> stringResource(
+                            R.string.catalog_updated,
+                            DateUtils.getRelativeTimeSpanString(updated, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+                        )
                         else -> " "
-                    }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    }, fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            IconButton(onClick = { vm.load(kind, force = true) }) {
-                if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Default.Refresh, "Refresh")
+            IconButton(onClick = { searchExpanded = !searchExpanded; if (!searchExpanded) gq = "" }) {
+                Icon(
+                    if (searchExpanded) Icons.Default.Close else Icons.Default.Search,
+                    stringResource(if (searchExpanded) R.string.common_close else R.string.common_search)
+                )
             }
         }
         // kind switcher
@@ -288,55 +347,112 @@ fun CatalogTab(vm: AppVM) {
                 Row(
                     Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
                         .background(if (on) Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary, accent2())) else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent)))
-                        .clickable { k = i; gq = "" }.padding(vertical = 10.dp),
+                    .clickable { k = i; gq = ""; onSelectKind(p.first) }
+                    .semantics { selected = on; role = Role.Tab }
+                    .heightIn(min = 48.dp).padding(vertical = 10.dp),
                     horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(p.third, null, tint = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(p.second, fontSize = 13.sp, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                    Text(p.second, fontSize = MaterialTheme.typography.bodyMedium.fontSize, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
                 }
             }
         }
-        OutlinedTextField(
-            value = gq, onValueChange = { v -> gq = v }, singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            shape = RoundedCornerShape(18.dp),
-            leadingIcon = { Icon(Icons.Default.Search, null) },
-            trailingIcon = { if (gq.isNotEmpty()) IconButton(onClick = { gq = "" }) { Icon(Icons.Default.Close, "Clear") } },
-            placeholder = { Text("Search categories") },
-            colors = OutlinedTextFieldDefaults.colors(
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface, focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedBorderColor = Color.Transparent
+        androidx.compose.animation.AnimatedVisibility(visible = searchExpanded) {
+            OutlinedTextField(
+                value = gq, onValueChange = { v -> gq = v }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(18.dp),
+                leadingIcon = { Icon(Icons.Default.Search, null) },
+                trailingIcon = { if (gq.isNotEmpty()) IconButton(onClick = { gq = "" }) { Icon(Icons.Default.Close, stringResource(R.string.common_clear)) } },
+                placeholder = { Text(stringResource(R.string.home_search_categories)) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface, focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedBorderColor = Color.Transparent
+                )
             )
-        )
-        Spacer(Modifier.height(6.dp))
+        }
+        PullToRefreshBox(
+            isRefreshing = loading,
+            onRefresh = { vm.load(kind, force = true) },
+            modifier = Modifier.fillMaxSize()
+        ) {
         when {
-            vm.src() == null -> EmptyState("No sources yet", "Open Settings and add a source")
-            loading && all.isEmpty() -> Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            all.isEmpty() -> EmptyState("Nothing here yet", "Could not load this list", "Retry", onAction = { vm.load(kind, true) })
+            vm.src() == null -> EmptyState(
+                stringResource(R.string.home_no_sources),
+                stringResource(R.string.empty_add_source),
+                illustration = R.drawable.empty_sources
+            )
+            loading && all.isEmpty() -> CatalogLoadingSkeleton()
+            all.isEmpty() && !vm.catalogErrors[kind].isNullOrBlank() -> EmptyState(
+                stringResource(R.string.error_connection),
+                vm.catalogErrors[kind].orEmpty(),
+                stringResource(R.string.common_retry),
+                onAction = { vm.load(kind, true) }
+            )
+            all.isEmpty() -> EmptyState(
+                stringResource(R.string.home_no_items),
+                stringResource(R.string.home_load_failed),
+                stringResource(R.string.common_retry),
+                onAction = { vm.load(kind, true) },
+                illustration = R.drawable.empty_results
+            )
             groups == null -> Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             else -> {
                 val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp + nav)) {
-                    if (gq.isBlank()) item {
-                        GroupCard(GroupInfo("", all.size, ""), kind, kinds[k].third, true, false) { vm.openGroup = GroupRef(kind, "") }
+                LazyColumn(Modifier.fillMaxSize().restoreChildFocus(), contentPadding = PaddingValues(bottom = 12.dp + nav)) {
+                    vm.catalogErrors[kind]?.takeIf { it.isNotBlank() }?.let { error ->
+                        item {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.errorContainer)
+                                    .padding(start = 12.dp, top = 8.dp, end = 4.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(error, Modifier.weight(1f), color = MaterialTheme.colorScheme.onErrorContainer)
+                                TextButton(onClick = { vm.load(kind, true) }) {
+                                    Text(stringResource(R.string.common_retry), color = MaterialTheme.colorScheme.onErrorContainer)
+                                }
+                            }
+                        }
                     }
-                    items(shown.orEmpty()) { g ->
+                    if (gq.isBlank() && recentlyOpened != null) item {
+                        val lockedRecent = vm.locked(recentlyOpened.name)
+                        GroupCard(
+                            recentlyOpened,
+                            kind,
+                            kinds[k].third,
+                            all = false,
+                            locked = lockedRecent,
+                            pinnedLabel = stringResource(R.string.home_recently_opened)
+                        ) {
+                            if (lockedRecent) pending = recentlyOpened.name
+                            else navigator.openCategory(GroupRef(kind, recentlyOpened.name))
+                        }
+                    }
+                    if (gq.isBlank()) item {
+                        GroupCard(GroupInfo("", all.size, ""), kind, kinds[k].third, true, false) { navigator.openCategory(GroupRef(kind, "")) }
+                    }
+                items(shown.orEmpty()) { g ->
                         val lk = vm.locked(g.name)
-                        GroupCard(g, kind, kinds[k].third, false, lk) {
-                            if (lk) pending = g.name else vm.openGroup = GroupRef(kind, g.name)
+                        GroupCard(g, kind, kinds[k].third, false, lk, itemModifier = Modifier.animateItem()) {
+                            if (lk) pending = g.name else navigator.openCategory(GroupRef(kind, g.name))
                         }
                     }
                 }
             }
         }
+        }
     }
-    pending?.let { g -> PinUnlock(vm, { vm.openGroup = GroupRef(kind, g); pending = null }) { pending = null } }
+    pending?.let { g -> PinUnlock(vm, { navigator.openCategory(GroupRef(kind, g)); pending = null }) { pending = null } }
 }
 
 @Composable
-fun CategoryScreen(vm: AppVM, ref: GroupRef) {
-    BackHandler { vm.openGroup = null }
+fun CategoryScreen(vm: AppVM, ref: GroupRef, onBack: () -> Unit = { vm.openGroup = null }) {
+    BackHandler { onBack() }
+    val source = vm.src()
+    LaunchedEffect(source?.id, ref.kind) { vm.load(ref.kind) }
     val all = vm.visibleItems(ref.kind)
     var q by remember(ref) { mutableStateOf("") }
     var channelSort by rememberSaveable(ref.kind, ref.name) { mutableStateOf("name") }
@@ -351,6 +467,24 @@ fun CategoryScreen(vm: AppVM, ref: GroupRef) {
     val unlocked = vm.unlocked
     val pin = vm.pin
     val query = debouncedQuery.trim()
+    val roomReady by produceState<Boolean?>(null, source?.id, source?.url, ref.kind) {
+        value = source?.let { vm.hasCatalogSnapshot(it, ref.kind) }
+    }
+    val pagingEnabled = roomReady == true &&
+        query.isBlank() &&
+        !vm.hasCatalogCustomization() &&
+        !favoritesOnly &&
+        (pin.isEmpty() || unlocked) &&
+        (ref.kind != "live" || channelSort == "name")
+    val pagingFlow = remember(source?.id, source?.url, ref, pagingEnabled, channelSort, vm.itemSort) {
+        if (pagingEnabled && source != null) {
+            val sort = if (ref.kind == "live") "name" else vm.itemSort
+            vm.catalogPaging(source, ref.kind, sort, ref.name)
+        } else {
+            emptyFlow()
+        }
+    }
+    val pagedItems = pagingFlow.collectAsLazyPagingItems()
     val filtered by produceState(
         initialValue = CategoryItems(),
         all,
@@ -389,12 +523,12 @@ fun CategoryScreen(vm: AppVM, ref: GroupRef) {
         }
     }
     val title = if (ref.name.isEmpty()) when (ref.kind) { "live" -> "All channels"; "vod" -> "All movies"; else -> "All series" } else ref.name
-    Column(Modifier.fillMaxSize().themeBackground().blockTouches().statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().themeBackground().blockTouches().statusBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.openGroup = null }) { Icon(Icons.Default.ArrowBack, "Back") }
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, stringResource(R.string.common_back)) }
             Column(Modifier.weight(1f)) {
-                Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${filtered.baseCount} items", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(title, fontSize = MaterialTheme.typography.titleLarge.fontSize, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(pluralStringResource(R.plurals.item_count, filtered.baseCount, filtered.baseCount), fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         OutlinedTextField(
@@ -402,8 +536,8 @@ fun CategoryScreen(vm: AppVM, ref: GroupRef) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             shape = RoundedCornerShape(18.dp),
             leadingIcon = { Icon(Icons.Default.Search, null) },
-            trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Default.Close, "Clear") } },
-            placeholder = { Text("Search in this category") },
+            trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Default.Close, stringResource(R.string.common_clear)) } },
+            placeholder = { Text(stringResource(R.string.home_search_category)) },
             colors = OutlinedTextFieldDefaults.colors(
                 unfocusedContainerColor = MaterialTheme.colorScheme.surface, focusedContainerColor = MaterialTheme.colorScheme.surface,
                 unfocusedBorderColor = Color.Transparent
@@ -415,17 +549,43 @@ fun CategoryScreen(vm: AppVM, ref: GroupRef) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FilterChip(selected = channelSort == "name", onClick = { channelSort = "name" }, label = { Text("Name A–Z") })
-                FilterChip(selected = channelSort == "category", onClick = { channelSort = "category" }, label = { Text("Category") })
-                FilterChip(selected = favoritesOnly, onClick = { favoritesOnly = !favoritesOnly }, label = { Text("★ Favorites") })
+                FilterChip(selected = channelSort == "name", onClick = { channelSort = "name" }, label = { Text(stringResource(R.string.home_sort_name)) })
+                FilterChip(selected = channelSort == "category", onClick = { channelSort = "category" }, label = { Text(stringResource(R.string.home_sort_category)) })
+                FilterChip(selected = favoritesOnly, onClick = { favoritesOnly = !favoritesOnly }, label = { Text(stringResource(R.string.home_favorites_filter)) })
             }
         } else {
             SortPills(vm)
         }
-        if (!filtered.ready) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        if (pagingEnabled) {
+            when {
+                pagedItems.loadState.refresh is LoadState.Loading && pagedItems.itemCount == 0 ->
+                    PosterGridLoadingSkeleton(Modifier.weight(1f))
+                pagedItems.itemCount == 0 && pagedItems.loadState.refresh is LoadState.NotLoading ->
+                    EmptyState(
+                        if (favoritesOnly) stringResource(R.string.home_no_favorites) else stringResource(R.string.home_no_results),
+                        if (favoritesOnly) stringResource(R.string.home_favorites_hint) else stringResource(R.string.home_try_another_word),
+                        illustration = if (favoritesOnly) R.drawable.empty_favorites else R.drawable.empty_results
+                    )
+                else -> PagingPosterGrid(vm, pagedItems, Modifier.weight(1f))
+            }
+        } else if (!filtered.ready) {
+            PosterGridLoadingSkeleton(Modifier.weight(1f))
         } else if (filtered.items.isEmpty()) {
-            EmptyState(if (favoritesOnly) "No favorites here" else "Nothing found", if (favoritesOnly) "Star titles to find them here" else "Try another search or category")
+            val error = vm.catalogErrors[ref.kind].orEmpty()
+            if (error.isNotBlank()) {
+                EmptyState(
+                    stringResource(R.string.error_connection),
+                    error,
+                    stringResource(R.string.common_retry),
+                    onAction = { vm.load(ref.kind, force = true) }
+                )
+            } else {
+                EmptyState(
+                    if (favoritesOnly) stringResource(R.string.home_no_favorites) else stringResource(R.string.home_no_results),
+                    if (favoritesOnly) stringResource(R.string.home_favorites_hint) else stringResource(R.string.home_try_another_word),
+                    illustration = if (favoritesOnly) R.drawable.empty_favorites else R.drawable.empty_results
+                )
+            }
         } else {
             PosterGrid(vm, filtered.items, Modifier.weight(1f), preserveOrder = ref.kind == "live")
         }
@@ -444,9 +604,13 @@ private data class CategoryItems(
 fun FavoritesTab(vm: AppVM) {
     val favorites = vm.favoriteItems()
     Column(Modifier.fillMaxSize()) {
-        Text("Favorites", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
+        Text(stringResource(R.string.home_favorites), fontSize = MaterialTheme.typography.headlineMedium.fontSize, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
         if (favorites.isEmpty()) {
-            EmptyState("No favorites yet", "Open any title and tap the star to keep it here")
+            EmptyState(
+                stringResource(R.string.home_no_favorites),
+                stringResource(R.string.home_favorites_hint),
+                illustration = R.drawable.empty_favorites
+            )
         } else {
             SortPills(vm)
             PosterGrid(vm, favorites, Modifier.weight(1f))
@@ -456,8 +620,13 @@ fun FavoritesTab(vm: AppVM) {
 
 @Composable
 fun SearchTab(vm: AppVM) {
+    val navigator = LocalAppNavigator.current
     var q by remember { mutableStateOf("") }
     LaunchedEffect(vm.activeSrc) { listOf("live", "vod", "series").forEach { vm.load(it) } }
+    val source = vm.src()
+    val roomSearchReady by produceState<Boolean?>(null, source?.id, source?.url) {
+        value = source?.let { vm.hasCatalogSnapshots(it, listOf("live", "vod", "series")) }
+    }
     val live = vm.visibleItems("live")
     val vod = vm.visibleItems("vod")
     val ser = vm.visibleItems("series")
@@ -492,13 +661,17 @@ fun SearchTab(vm: AppVM) {
     val res = remember(found, tab, limit) {
         (if (tab == "all") (found["vod"].orEmpty() + found["series"].orEmpty() + found["live"].orEmpty()) else found[tab].orEmpty()).distinctBy { it.key }.take(limit)
     }
-    Column(Modifier.fillMaxSize()) {
+    val usePagingSearch = roomSearchReady == true &&
+        dq.trim().length >= 2 &&
+        !vm.hasCatalogCustomization() &&
+        (vm.pin.isEmpty() || vm.unlocked)
+    Column(Modifier.fillMaxSize().imePadding()) {
         OutlinedTextField(
             q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), singleLine = true,
             shape = RoundedCornerShape(18.dp),
             leadingIcon = { Icon(Icons.Default.Search, null) },
-            trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Default.Close, "Clear") } },
-            placeholder = { Text("Search channels, movies and series") },
+            trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Default.Close, stringResource(R.string.common_clear)) } },
+            placeholder = { Text(stringResource(R.string.home_search_all)) },
             colors = OutlinedTextFieldDefaults.colors(
                 unfocusedContainerColor = MaterialTheme.colorScheme.surface, focusedContainerColor = MaterialTheme.colorScheme.surface,
                 unfocusedBorderColor = Color.Transparent
@@ -509,19 +682,25 @@ fun SearchTab(vm: AppVM) {
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Recent", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.home_recent), fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 vm.recentSearches.forEach { r ->
-                    AssistChip(onClick = { q = r }, label = { Text(r, fontSize = 12.sp) })
+                    AssistChip(onClick = { q = r }, label = { Text(r, fontSize = MaterialTheme.typography.bodySmall.fontSize) })
                 }
-                TextButton(onClick = { vm.clearRecentSearches() }) { Text("Clear", fontSize = 12.sp) }
+                TextButton(onClick = { vm.clearRecentSearches() }) { Text(stringResource(R.string.common_clear), fontSize = MaterialTheme.typography.bodySmall.fontSize) }
             }
         }
-        if (q.trim().length < 2) EmptyState("Search everything", "Type at least 2 letters")
-        else {
+        if (q.trim().length < 2) EmptyState(stringResource(R.string.home_search_everything), "Type at least 2 letters")
+        else if (usePagingSearch && source != null) {
+            PagingSearchResults(vm, source, dq, tab, { tab = it }, navigator, Modifier.weight(1f))
+        } else {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 tabs.forEach { (k, label, n) ->
                     val sel = tab == k
-                    Column(Modifier.clickable { tab = k }.padding(vertical = 8.dp)) {
+                    Column(
+                        Modifier.heightIn(min = 48.dp).clickable { tab = k }
+                            .semantics { selected = sel; role = Role.Tab }
+                            .padding(vertical = 8.dp)
+                    ) {
                         Text(
                             "$label ($n)", fontWeight = FontWeight.Bold,
                             color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
@@ -531,13 +710,25 @@ fun SearchTab(vm: AppVM) {
                 }
             }
             val total = if (tab == "all") found.values.sumOf { it.size } else found[tab]?.size ?: 0
-            if (res.isEmpty()) EmptyState("No results", "Try another word")
+            if (res.isEmpty()) EmptyState(
+                stringResource(R.string.home_no_results),
+                stringResource(R.string.home_try_another_word),
+                illustration = R.drawable.empty_results
+            )
             else {
                 val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + nav), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(res, key = { it.key }) { item -> SearchRow(vm, item) { vm.addRecentSearch(dq); vm.open(item) } }
+                LazyColumn(Modifier.weight(1f).restoreChildFocus(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + nav), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(res, key = { it.key }) {
+                        item -> SearchRow(vm, item, Modifier.animateItem()) {
+                            vm.addRecentSearch(dq)
+                            navigator.openItem(item, false)
+                        }
+                    }
                     if (total > res.size) item {
-                        TextButton(onClick = { limit += 300 }, modifier = Modifier.fillMaxWidth()) { Text("Show more (${total - res.size})") }
+                        TextButton(onClick = { limit += 300 }, modifier = Modifier.fillMaxWidth()) {
+                            val remaining = total - res.size
+                            Text(stringResource(R.string.home_show_more, remaining))
+                        }
                     }
                 }
             }
@@ -546,9 +737,136 @@ fun SearchTab(vm: AppVM) {
 }
 
 @Composable
-private fun SearchRow(vm: AppVM, it: Item, onOpen: () -> Unit = { vm.open(it) }) {
+private fun PagingSearchResults(
+    vm: AppVM,
+    source: Source,
+    query: String,
+    selectedTab: String,
+    onTabSelected: (String) -> Unit,
+    navigator: AppNavigator,
+    modifier: Modifier
+) {
+    val live = vm.catalogSearchPaging(source, "live", query).collectAsLazyPagingItems()
+    val vod = vm.catalogSearchPaging(source, "vod", query).collectAsLazyPagingItems()
+    val series = vm.catalogSearchPaging(source, "series", query).collectAsLazyPagingItems()
+    val tabs = buildList {
+        add(Triple("all", "All", vod.itemCount + series.itemCount + live.itemCount))
+        add(Triple("vod", "Movies", vod.itemCount))
+        add(Triple("series", "Series", series.itemCount))
+        if (live.itemCount > 0) add(Triple("live", "Live", live.itemCount))
+    }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        tabs.forEach { (kind, label, count) ->
+            val selected = selectedTab == kind
+            Column(
+                Modifier.heightIn(min = 48.dp).clickable { onTabSelected(kind) }
+                    .semantics { this.selected = selected; role = Role.Tab }
+                    .padding(vertical = 8.dp)
+            ) {
+                Text(
+                    "$label ($count)",
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
+                )
+                Box(
+                    Modifier.padding(top = 4.dp).height(3.dp).fillMaxWidth()
+                        .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                )
+            }
+        }
+    }
+    val selectedItems = when (selectedTab) {
+        "vod" -> vod
+        "series" -> series
+        "live" -> live
+        else -> null
+    }
+    if (selectedItems != null) {
+        if (selectedItems.itemCount == 0 && selectedItems.loadState.refresh is LoadState.Loading) {
+            Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else if (selectedItems.itemCount == 0) {
+            EmptyState(
+                stringResource(R.string.home_no_results),
+                stringResource(R.string.home_try_another_word),
+                illustration = R.drawable.empty_results
+            )
+        } else {
+            PagingSearchList(vm, selectedItems, modifier, navigator)
+        }
+    } else {
+        val total = vod.itemCount + series.itemCount + live.itemCount
+        if (total == 0 && listOf(vod, series, live).all { it.loadState.refresh is LoadState.Loading }) {
+            Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else if (total == 0) {
+            EmptyState(
+                stringResource(R.string.home_no_results),
+                stringResource(R.string.home_try_another_word),
+                illustration = R.drawable.empty_results
+            )
+        } else {
+            val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            LazyColumn(
+                modifier.fillMaxWidth().restoreChildFocus(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + nav),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(vod.itemCount, key = { index -> vod.peek(index)?.key ?: "vod-$index" }) { index ->
+                    vod[index]?.let { item ->
+                        SearchRow(vm, item, Modifier.animateItem()) { navigator.openItem(item, false) }
+                    }
+                }
+                items(series.itemCount, key = { index -> series.peek(index)?.key ?: "series-$index" }) { index ->
+                    series[index]?.let { item ->
+                        SearchRow(vm, item, Modifier.animateItem()) { navigator.openItem(item, false) }
+                    }
+                }
+                items(live.itemCount, key = { index -> live.peek(index)?.key ?: "live-$index" }) { index ->
+                    live[index]?.let { item ->
+                        SearchRow(vm, item, Modifier.animateItem()) { navigator.openItem(item, false) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PagingSearchList(
+    vm: AppVM,
+    items: androidx.paging.compose.LazyPagingItems<Item>,
+    modifier: Modifier,
+    navigator: AppNavigator
+) {
+    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    LazyColumn(
+        modifier.fillMaxWidth().restoreChildFocus(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + nav),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        items(items.itemCount, key = { index -> items.peek(index)?.key ?: "search-$index" }) { index ->
+            items[index]?.let { item ->
+                SearchRow(vm, item, Modifier.animateItem()) { navigator.openItem(item, false) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchRow(vm: AppVM, it: Item, modifier: Modifier = Modifier, onOpen: (() -> Unit)? = null) {
+    val navigator = LocalAppNavigator.current
     val live = it.kind == "live"
-    Row(Modifier.fillMaxWidth().clickable { onOpen() }, verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { onOpen?.invoke() ?: navigator.openItem(it, false) }
+            .semantics { role = Role.Button },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Box(
             Modifier.width(if (live) 64.dp else 72.dp).aspectRatio(if (live) 1f else 2f / 3f)
                 .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
@@ -563,10 +881,10 @@ private fun SearchRow(vm: AppVM, it: Item, onOpen: () -> Unit = { vm.open(it) })
             }
         }
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Text(it.name, maxLines = 3, overflow = TextOverflow.Ellipsis, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(it.name, maxLines = 3, overflow = TextOverflow.Ellipsis, fontSize = MaterialTheme.typography.bodyLarge.fontSize, fontWeight = FontWeight.SemiBold)
             Text(
                 when (it.kind) { "vod" -> "Movie"; "series" -> "Series"; else -> "Live" },
-                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)
+                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = MaterialTheme.typography.bodyMedium.fontSize, modifier = Modifier.padding(top = 4.dp)
             )
         }
     }
@@ -576,6 +894,7 @@ private fun SearchRow(vm: AppVM, it: Item, onOpen: () -> Unit = { vm.open(it) })
 
 @Composable
 private fun WideRail(vm: AppVM, items: List<Item>, kicker: String? = null) {
+    val navigator = LocalAppNavigator.current
     val progressByKey = remember(vm.progress.toList()) { vm.progress.associateBy { it.item.key } }
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -588,7 +907,7 @@ private fun WideRail(vm: AppVM, items: List<Item>, kicker: String? = null) {
                 kicker = kicker ?: if (item.kind == "live") "LIVE" else null,
                 progress = progressByKey[item.key]
                     ?.let { p -> if (p.dur > 0) p.pos.toFloat() / p.dur.toFloat() else -1f } ?: -1f,
-                onClick = { vm.open(item, auto = true) }
+                onClick = { navigator.openItem(item, true) }
             )
         }
     }
@@ -597,20 +916,27 @@ private fun WideRail(vm: AppVM, items: List<Item>, kicker: String? = null) {
 /** Wide 16:9 artwork, a hero banner and generous rails. */
 @Composable
 private fun HomeCinema(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) {
+    val navigator = LocalAppNavigator.current
     val h = homeData(vm)
     val hero = h.movies.firstOrNull() ?: h.shows.firstOrNull() ?: h.channels.firstOrNull()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+    LazyColumn(Modifier.fillMaxSize().restoreChildFocus(), contentPadding = PaddingValues(bottom = 32.dp)) {
         if (vm.sources.isEmpty()) item {
-            EmptyState("Welcome to Lumore", "Add your Xtream, Stalker or M3U source to start watching.", "Add source", onAddSource)
+            EmptyState(
+                stringResource(R.string.home_welcome),
+                stringResource(R.string.home_add_source_description),
+                stringResource(R.string.home_add_source),
+                onAddSource,
+                illustration = R.drawable.empty_sources
+            )
         }
         if (hero != null) item {
             Box(Modifier.padding(16.dp)) {
                 HeroBanner(
                     item = hero,
-                    kicker = if (hero.kind == "live") "Live on Lumore" else "Featured tonight",
+                    kicker = if (hero.kind == "live") "Live on Lumora" else "Featured tonight",
                     subtitle = listOf(hero.group, hero.plot).filter { it.isNotBlank() }.joinToString("  ·  "),
-                    onPlay = { vm.open(hero, auto = true) },
-                    onDetails = { vm.open(hero, auto = false) }
+                    onPlay = { navigator.openItem(hero, true) },
+                    onDetails = { navigator.openItem(hero, false) }
                 )
             }
         }
@@ -636,6 +962,7 @@ private fun HomeCinema(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit)
 /** Bright, list-first layout with soft glass cards. */
 @Composable
 private fun HomeGlass(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) {
+    val navigator = LocalAppNavigator.current
     val h = homeData(vm)
     val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
     val greeting = when {
@@ -644,22 +971,28 @@ private fun HomeGlass(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) 
         else -> "Good evening"
     }
     LazyColumn(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().restoreChildFocus(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             GlassSurface(Modifier.fillMaxWidth(), RoundedCornerShape(LocalThemeSpec.current?.corner ?: 24.dp)) {
-                Text(greeting, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("What are we watching?", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp))
+                Text(greeting, fontSize = MaterialTheme.typography.bodyMedium.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.home_what_watching), fontSize = MaterialTheme.typography.headlineSmall.fontSize, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp))
                 Text(
                     "${vm.visibleItems("live").size} channels · ${vm.visibleItems("vod").size} movies · ${vm.visibleItems("series").size} series",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)
+                    fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)
                 )
             }
         }
         if (vm.sources.isEmpty()) item {
-            EmptyState("No sources yet", "Connect an Xtream account or a playlist.", "Add source", onAddSource)
+            EmptyState(
+                stringResource(R.string.home_no_sources),
+                stringResource(R.string.home_add_source_first),
+                stringResource(R.string.home_add_source),
+                onAddSource,
+                illustration = R.drawable.empty_sources
+            )
         }
         if (h.cw.isNotEmpty()) {
             item { SectionHeader("Continue watching") }
@@ -668,7 +1001,7 @@ private fun HomeGlass(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) 
                     item = p.item,
                     subtitle = if (p.dur > 0) "${((p.pos * 100) / p.dur).coerceIn(0L, 100L)}% watched" else "In progress",
                     progress = if (p.dur > 0) p.pos.toFloat() / p.dur.toFloat() else -1f,
-                    onClick = { vm.open(p.item, auto = true) }
+                    onClick = { navigator.openItem(p.item, true) }
                 )
             }
         }
@@ -677,7 +1010,7 @@ private fun HomeGlass(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(h.channels.take(14), key = { it.key }) { ch ->
-                        Column(Modifier.width(92.dp).clip(RoundedCornerShape(16.dp)).clickable { vm.open(ch) }) {
+                        Column(Modifier.width(92.dp).clip(RoundedCornerShape(16.dp)).clickable { navigator.openItem(ch, false) }) {
                             Box(
                                 Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -687,7 +1020,7 @@ private fun HomeGlass(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) 
                                     modifier = Modifier.fillMaxSize().padding(6.dp)
                                 )
                             }
-                            Text(ch.name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp))
+                            Text(ch.name, fontSize = MaterialTheme.typography.labelSmall.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp))
                         }
                     }
                 }
@@ -698,7 +1031,7 @@ private fun HomeGlass(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(h.movies, key = { it.key }) { m ->
-                        PosterCard(m, Modifier.width(112.dp), fav = vm.isFav(m), onClick = { vm.open(m) }, onLong = { vm.actionItem = m })
+                        PosterCard(m, Modifier.width(112.dp), fav = vm.isFav(m), onClick = { navigator.openItem(m, false) }, onLong = { vm.actionItem = m })
                     }
                 }
             }
@@ -708,7 +1041,7 @@ private fun HomeGlass(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(h.shows, key = { it.key }) { m ->
-                        PosterCard(m, Modifier.width(112.dp), fav = vm.isFav(m), onClick = { vm.open(m) }, onLong = { vm.actionItem = m })
+                        PosterCard(m, Modifier.width(112.dp), fav = vm.isFav(m), onClick = { navigator.openItem(m, false) }, onLong = { vm.actionItem = m })
                     }
                 }
             }
@@ -718,33 +1051,46 @@ private fun HomeGlass(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit) 
 
 /** Dark dashboard with big numbers and a live mosaic. */
 @Composable
-private fun HomeNeon(vm: AppVM, onSeeAll: () -> Unit, onFavorites: () -> Unit, onAddSource: () -> Unit) {
+private fun HomeNeon(
+    vm: AppVM,
+    onSeeAll: () -> Unit,
+    onFavorites: () -> Unit,
+    onAddSource: () -> Unit,
+    onOpenCatalog: (String) -> Unit
+) {
+    val navigator = LocalAppNavigator.current
     val h = homeData(vm)
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 30.dp)) {
+    LazyColumn(Modifier.fillMaxSize().restoreChildFocus(), contentPadding = PaddingValues(bottom = 30.dp)) {
         item {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Text("TONIGHT ON LUMORE", color = primary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                Text("Your library", fontSize = 30.sp, fontWeight = FontWeight.Black)
+                Text(stringResource(R.string.home_tonight_on_lumore), color = primary, fontSize = MaterialTheme.typography.labelSmall.fontSize, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text(stringResource(R.string.home_your_library), fontSize = MaterialTheme.typography.headlineMedium.fontSize, fontWeight = FontWeight.Black)
             }
         }
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatTile("Channels", vm.visibleItems("live").size.toString(), Icons.Default.LiveTv, primary, Modifier.weight(1f)) { onSeeAll() }
-                StatTile("Movies", vm.visibleItems("vod").size.toString(), Icons.Default.Movie, secondary, Modifier.weight(1f)) { onSeeAll() }
-                StatTile("Series", vm.visibleItems("series").size.toString(), Icons.Default.Subscriptions, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f)) { onSeeAll() }
+                StatTile(stringResource(R.string.home_channels), vm.visibleItems("live").size.toString(), Icons.Default.LiveTv, primary, Modifier.weight(1f)) { onOpenCatalog("live") }
+                StatTile(stringResource(R.string.home_movies), vm.visibleItems("vod").size.toString(), Icons.Default.Movie, secondary, Modifier.weight(1f)) { onOpenCatalog("vod") }
+                StatTile(stringResource(R.string.home_series), vm.visibleItems("series").size.toString(), Icons.Default.Subscriptions, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f)) { onOpenCatalog("series") }
             }
         }
         if (vm.sources.isEmpty()) item {
-            EmptyState("Welcome to Lumore", "Add your first source to light up the dashboard.", "Add source", onAddSource)
+            EmptyState(
+                stringResource(R.string.home_welcome),
+                stringResource(R.string.home_add_first_source),
+                stringResource(R.string.home_add_source),
+                onAddSource,
+                illustration = R.drawable.empty_sources
+            )
         }
         item {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                NeonAction("Downloads", Icons.Default.Download) { vm.showDownloads = true }
+                NeonAction("Downloads", Icons.Default.Download) { navigator.openDownloads() }
                 NeonAction("Favorites", Icons.Default.Star) { onFavorites() }
             }
         }
@@ -759,7 +1105,7 @@ private fun HomeNeon(vm: AppVM, onSeeAll: () -> Unit, onFavorites: () -> Unit, o
                                     Modifier.weight(1f).aspectRatio(1.25f).clip(RoundedCornerShape(8.dp))
                                         .background(MaterialTheme.colorScheme.surfaceVariant)
                                         .border(1.dp, primary.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
-                                        .clickable { vm.open(ch) }
+                                        .clickable { navigator.openItem(ch, false) }
                                 ) {
                                     if (ch.logo.startsWith("http")) AsyncImage(
                                         model = ch.logo, contentDescription = ch.name, contentScale = ContentScale.Fit,
@@ -794,6 +1140,6 @@ private fun NeonAction(label: String, icon: ImageVector, onClick: () -> Unit) {
     ) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
-        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, fontSize = MaterialTheme.typography.bodySmall.fontSize, fontWeight = FontWeight.SemiBold)
     }
 }

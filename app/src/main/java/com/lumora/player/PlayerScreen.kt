@@ -1,6 +1,9 @@
-@file:OptIn(androidx.media3.common.util.UnstableApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 
 package com.lumora.player
+
+import androidx.compose.ui.res.stringResource
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,7 +16,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,6 +27,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.app.Activity
 import android.net.Uri
 import java.io.File
 import java.util.Locale
@@ -33,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -43,7 +48,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 fun fmtTime(ms: Long): String {
     if (ms <= 0L) return "0:00"
@@ -97,6 +101,9 @@ fun PlayerPane(
     var showAudio by remember { mutableStateOf(false) }
     var audioTick by remember { mutableIntStateOf(0) }
     var showGuide by remember { mutableStateOf(false) }
+    var showChannelList by remember { mutableStateOf(false) }
+    var temporarySpeed by remember { mutableStateOf(false) }
+    var previousSpeed by remember { mutableFloatStateOf(1f) }
     var programmes by remember(req.url) { mutableStateOf<List<Programme>>(emptyList()) }
     val guideOk = live && req.src?.type == "xtream" && req.item != null
     val focus = remember { FocusRequester() }
@@ -151,6 +158,27 @@ fun PlayerPane(
         }
     }
 
+    LaunchedEffect(showChannelList) {
+        if (showChannelList) {
+            delay(8_000)
+            showChannelList = false
+        }
+    }
+
+    LaunchedEffect(temporarySpeed) {
+        if (temporarySpeed) {
+            delay(1_500)
+            if (exo.playbackParameters.speed == 2f) exo.setPlaybackSpeed(previousSpeed)
+            temporarySpeed = false
+        }
+    }
+
+    DisposableEffect(exo) {
+        onDispose {
+            if (temporarySpeed && exo.playbackParameters.speed == 2f) exo.setPlaybackSpeed(previousSpeed)
+        }
+    }
+
     fun seekBy(ms: Long) {
         val t = (exo.currentPosition + ms).coerceAtLeast(0L)
         val d = exo.duration
@@ -191,23 +219,132 @@ fun PlayerPane(
                 }
             },
             update = {
-                it.player = exo
-                it.resizeMode = resize
-                it.keepScreenOn = vm.keepOn
+                if (it.player !== exo) it.player = exo
+                if (it.resizeMode != resize) it.resizeMode = resize
+                if (it.keepScreenOn != vm.keepOn) it.keepScreenOn = vm.keepOn
             }
         )
 
-        // gestures layer: tap = show/hide controls, double tap sides = seek
-        if (!pip) Box(
-            Modifier.fillMaxSize().pointerInput(live) {
-                detectTapGestures(
-                    onTap = { show = !show; tick++ },
-                    onDoubleTap = { o ->
-                        if (!live) seekBy(if (o.x < size.width / 2f) -10_000L else 10_000L)
-                    }
-                )
+        if (!pip) {
+            var gestureValue by remember { mutableFloatStateOf(0f) }
+            var gestureSide by remember { mutableIntStateOf(-1) }
+            var gestureStartLevel by remember { mutableFloatStateOf(0f) }
+            var gestureStartY by remember { mutableFloatStateOf(0f) }
+            var dragActive by remember { mutableStateOf(false) }
+            var hideIndicatorToken by remember { mutableIntStateOf(0) }
+            val audioManager = remember(ctx) { ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager }
+            val activityWindow = remember(ctx) { (ctx as? Activity)?.window }
+
+            LaunchedEffect(hideIndicatorToken, dragActive) {
+                if (hideIndicatorToken > 0 && !dragActive) {
+                    val token = hideIndicatorToken
+                    delay(700L)
+                    if (hideIndicatorToken == token && !dragActive) gestureSide = -1
+                }
             }
-        )
+
+            // One visual gesture layer owns taps and vertical drags. Tap recognition does not
+            // activate the brightness/volume UI; the drag detector only wins after touch slop.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(live, full) {
+                        detectTapGestures(
+                            onTap = {
+                                show = !show
+                                tick++
+                            },
+                            onDoubleTap = { position ->
+                                if (!live) seekBy(if (position.x < size.width / 2f) -10_000L else 10_000L)
+                            },
+                            onLongPress = {
+                                if (!live) {
+                                    previousSpeed = exo.playbackParameters.speed
+                                    exo.setPlaybackSpeed(2f)
+                                    hint = ctx.getString(R.string.player_speed_temporary)
+                                    temporarySpeed = true
+                                    tick++
+                                }
+                            }
+                        )
+                    }
+                    .pointerInput(live, full) {
+                        val window = activityWindow
+                        val maxVolume = audioManager.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+                        detectVerticalDragGestures(
+                            onDragStart = { start ->
+                                dragActive = true
+                                hideIndicatorToken++
+                                gestureSide = if (start.x < size.width / 2f) 0 else 1
+                                val attrs = window?.attributes
+                                val brightness = attrs?.screenBrightness?.takeIf { it >= 0f } ?: 0.5f
+                                val volume = if (maxVolume > 0) {
+                                    audioManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / maxVolume
+                                } else {
+                                    0f
+                                }
+                                gestureStartLevel = if (gestureSide == 0) brightness else volume
+                                gestureValue = gestureStartLevel
+                                gestureStartY = start.y
+                            },
+                            onVerticalDrag = { change, _ ->
+                                val level = verticalGestureProgress(
+                                    gestureStartLevel,
+                                    gestureStartY - change.position.y,
+                                    size.height.toFloat()
+                                )
+                                gestureValue = level
+                                if (gestureSide == 0 && window != null) {
+                                    window.attributes = window.attributes.apply {
+                                        screenBrightness = level.coerceAtLeast(0.05f)
+                                    }
+                                } else if (gestureSide == 1 && maxVolume > 0) {
+                                    val volume = (level * maxVolume).toInt().coerceIn(0, maxVolume)
+                                    audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, volume, 0)
+                                    gestureValue = volume.toFloat() / maxVolume
+                                }
+                                change.consume()
+                            },
+                            onDragEnd = {
+                                dragActive = false
+                                hideIndicatorToken++
+                            },
+                            onDragCancel = {
+                                dragActive = false
+                                gestureSide = -1
+                            }
+                        )
+                    }
+            )
+            if (gestureSide >= 0) {
+                val label = stringResource(if (gestureSide == 0) R.string.player_brightness else R.string.player_volume)
+                Column(
+                    Modifier.align(if (gestureSide == 0) Alignment.CenterStart else Alignment.CenterEnd)
+                        .padding(horizontal = 20.dp).clip(RoundedCornerShape(18.dp))
+                        .background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 16.dp)
+                        .width(58.dp).height(190.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        if (gestureSide == 0) Icons.Default.Brightness6 else Icons.Default.VolumeUp,
+                        label,
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        Modifier.width(8.dp).weight(1f).clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.28f)),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        Box(
+                            Modifier.fillMaxWidth().fillMaxHeight(gestureValue.coerceIn(0f, 1f))
+                                .background(Color.White)
+                        )
+                    }
+                }
+            }
+        }
 
         if (buffering && errorMsg.isEmpty()) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(40.dp), color = MaterialTheme.colorScheme.primary, strokeWidth = 3.dp)
@@ -227,7 +364,7 @@ fun PlayerPane(
             ) {
                 Text(errorMsg, color = Color.White)
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = { vm.retryPlayback() }) { Text("Retry") }
+                Button(onClick = { vm.retryPlayback() }) { Text(stringResource(R.string.common_retry)) }
             }
         }
 
@@ -236,14 +373,13 @@ fun PlayerPane(
             Row(
                 Modifier.fillMaxWidth().align(Alignment.TopCenter)
                     .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
-                    .then(if (full) Modifier.displayCutoutPadding() else Modifier)
                     .padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CtrlBtn(Icons.Default.ArrowBack, "Minimize", 44) { onBack() }
                 Text(
                     req.title, Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontSize = 14.sp, fontWeight = FontWeight.Medium
+                    fontSize = MaterialTheme.typography.bodyMedium.fontSize, fontWeight = FontWeight.Medium
                 )
                 CtrlBtn(Icons.Default.Cast, "Cast", 40) {
                     vm.cast(req, if (live) 0L else exo.currentPosition / 1000, true)
@@ -282,7 +418,6 @@ fun PlayerPane(
             Column(
                 Modifier.fillMaxWidth().align(Alignment.BottomCenter)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
-                    .then(if (full) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier)
                     .padding(horizontal = 12.dp)
             ) {
                 if (!live) {
@@ -304,19 +439,23 @@ fun PlayerPane(
                 }
                 Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (live) {
-                        Text(
-                            "● LIVE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        Text(stringResource(R.string.player_live), color = Color.White, fontSize = MaterialTheme.typography.bodySmall.fontSize, fontWeight = FontWeight.Bold,
                             modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFE5173F)).padding(horizontal = 8.dp, vertical = 3.dp)
                         )
+                        CtrlBtn(
+                            if (showChannelList) Icons.Default.Close else Icons.Default.List,
+                            stringResource(if (showChannelList) R.string.player_close_channel_list else R.string.player_open_channel_list),
+                            40
+                        ) { showChannelList = !showChannelList; show = true }
                         currentProgramme?.let { cp ->
                             Text(
-                                cp.title, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                cp.title, color = Color.White, fontSize = MaterialTheme.typography.bodySmall.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(start = 8.dp).weight(1f, fill = false)
                             )
                         }
                     } else {
                         val shownPos = drag?.let { (it * dur).toLong() } ?: pos
-                        Text(fmtTime(shownPos) + " / " + fmtTime(dur), color = Color.White, fontSize = 12.sp)
+                        Text(fmtTime(shownPos) + " / " + fmtTime(dur), color = Color.White, fontSize = MaterialTheme.typography.bodySmall.fontSize)
                     }
                     Spacer(Modifier.weight(1f))
                     if (!live) TextButton(
@@ -325,7 +464,7 @@ fun PlayerPane(
                             tick++
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                    ) { Text(vm.speedLabel(), color = Color.White, fontSize = 13.sp) }
+                    ) { Text(vm.speedLabel(), color = Color.White, fontSize = MaterialTheme.typography.bodyMedium.fontSize) }
                     if (guideOk) CtrlBtn(Icons.Default.Schedule, "Guide", 40) { showGuide = true; show = true }
                     CtrlBtn(Icons.Default.Audiotrack, "Audio track", 40) { showAudio = true; show = true }
                     if (!live) CtrlBtn(Icons.Default.Subtitles, "Subtitles", 40) { showSubtitles = true; show = true }
@@ -346,15 +485,57 @@ fun PlayerPane(
             }
         }
 
+        if (showChannelList && live) {
+            val channels = vm.playList.toList()
+            val currentKey = req.item?.key
+            androidx.compose.foundation.lazy.LazyColumn(
+                Modifier.align(Alignment.CenterEnd).fillMaxHeight(0.82f).widthIn(max = 320.dp)
+                    .padding(end = 12.dp).clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                item {
+                    Text(
+                        stringResource(R.string.player_channel_list),
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+                if (channels.isEmpty()) item {
+                    Text(
+                        stringResource(R.string.player_channel_list_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+                items(channels, key = { it.key }) { channel ->
+                    TextButton(
+                        onClick = { vm.zapTo(channel); showChannelList = false; show = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            channel.name,
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            color = if (channel.key == currentKey) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+
         if (showGuide) {
             val fmt = remember { java.text.SimpleDateFormat("EEE HH:mm", Locale.getDefault()) }
             val ch = req.item
             AlertDialog(
                 onDismissRequest = { showGuide = false },
-                title = { Text("Programme guide") },
+                title = { Text(stringResource(R.string.player_programme_guide)) },
                 text = {
                     if (programmes.isEmpty()) {
-                        Text("This provider sent no programme information for this channel.")
+                        Text(stringResource(R.string.player_no_programme_info))
                     } else {
                         androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 420.dp)) {
                             items(programmes) { p ->
@@ -366,16 +547,16 @@ fun PlayerPane(
                                         .padding(vertical = 6.dp)
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(fmt.format(java.util.Date(p.start * 1000L)), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(fmt.format(java.util.Date(p.start * 1000L)), fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Spacer(Modifier.width(8.dp))
                                         Text(
                                             p.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
                                             fontWeight = if (isNow) FontWeight.Bold else FontWeight.Normal
                                         )
-                                        if (canWatch) Icon(Icons.Default.History, "Catch-up", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                        if (canWatch) Icon(Icons.Default.History, stringResource(R.string.player_catch_up), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                                     }
                                     if (p.desc.isNotBlank()) Text(
-                                        p.desc, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        p.desc, fontSize = MaterialTheme.typography.bodySmall.fontSize, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -383,7 +564,7 @@ fun PlayerPane(
                         }
                     }
                 },
-                confirmButton = { TextButton(onClick = { showGuide = false }) { Text("Close") } }
+                confirmButton = { TextButton(onClick = { showGuide = false }) { Text(stringResource(R.string.common_close)) } }
             )
         }
 
@@ -393,7 +574,7 @@ fun PlayerPane(
             val audioGroups = exo.currentTracks.groups.filter { g -> g.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
             AlertDialog(
                 onDismissRequest = { showAudio = false },
-                title = { Text("Audio track") },
+                title = { Text(stringResource(R.string.player_audio_track)) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                         var n = 0
@@ -417,23 +598,23 @@ fun PlayerPane(
                                 }
                             }
                         }
-                        if (n == 0) Text("No audio tracks to choose from yet. This stream has a single track.", style = MaterialTheme.typography.bodySmall)
+                        if (n == 0) Text(stringResource(R.string.player_no_audio_tracks), style = MaterialTheme.typography.bodySmall)
                     }
                 },
-                confirmButton = { TextButton(onClick = { showAudio = false }) { Text("Close") } }
+                confirmButton = { TextButton(onClick = { showAudio = false }) { Text(stringResource(R.string.common_close)) } }
             )
         }
 
         if (showSleep) AlertDialog(
             onDismissRequest = { showSleep = false },
-            title = { Text("Sleep timer") },
+            title = { Text(stringResource(R.string.player_sleep_timer)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (vm.sleepAt > 0L) {
                         val left = ((vm.sleepAt - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L) + 1L
                         Text("Pauses in about $left min", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                     } else {
-                        Text("Pause playback automatically after:", style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.player_pause_after), style = MaterialTheme.typography.bodySmall)
                     }
                     listOf(0 to "Off", 15 to "15 minutes", 30 to "30 minutes", 60 to "1 hour", 90 to "1.5 hours", 120 to "2 hours").forEach { (m, label) ->
                         TextButton(onClick = { vm.setSleepTimer(m); showSleep = false }, modifier = Modifier.fillMaxWidth()) {
@@ -442,31 +623,31 @@ fun PlayerPane(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showSleep = false }) { Text("Close") } }
+            confirmButton = { TextButton(onClick = { showSleep = false }) { Text(stringResource(R.string.common_close)) } }
         )
 
         if (showSubtitles) AlertDialog(
             onDismissRequest = { showSubtitles = false },
-            title = { Text("Subtitles") },
+            title = { Text(stringResource(R.string.player_subtitles)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Load a subtitle file from your phone (.srt or .vtt).", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.player_subtitles_hint), style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { subtitlePicker.launch(arrayOf("text/*", "application/x-subrip", "application/octet-stream")) }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("Choose subtitle file (.srt / .vtt)")
+                        Icon(Icons.Default.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.player_choose_subtitle))
                     }
                     if (subtitleFile != null) {
                         Divider()
                         Text("Sync: ${if (subtitleOffset > 0) "+" else ""}%.1f s".format(Locale.US, subtitleOffset / 1000.0))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(onClick = { subtitleOffset -= 500; applySubtitleFile(exo, req.url, subtitleFile!!, subtitleOffset) }, modifier = Modifier.weight(1f)) { Text("−0.5 s") }
-                            OutlinedButton(onClick = { subtitleOffset += 500; applySubtitleFile(exo, req.url, subtitleFile!!, subtitleOffset) }, modifier = Modifier.weight(1f)) { Text("+0.5 s") }
-                            TextButton(onClick = { subtitleOffset = 0; applySubtitleFile(exo, req.url, subtitleFile!!, 0) }) { Text("Reset") }
+                            OutlinedButton(onClick = { subtitleOffset -= 500; applySubtitleFile(exo, req.url, subtitleFile!!, subtitleOffset) }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.player_subtitle_minus_half)) }
+                            OutlinedButton(onClick = { subtitleOffset += 500; applySubtitleFile(exo, req.url, subtitleFile!!, subtitleOffset) }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.player_subtitle_plus_half)) }
+                            TextButton(onClick = { subtitleOffset = 0; applySubtitleFile(exo, req.url, subtitleFile!!, 0) }) { Text(stringResource(R.string.player_subtitle_reset)) }
                         }
                     }
                     if (subtitleStatus.isNotBlank()) Text(subtitleStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
             },
-            confirmButton = { TextButton(onClick = { showSubtitles = false }) { Text("Done") } }
+            confirmButton = { TextButton(onClick = { showSubtitles = false }) { Text(stringResource(R.string.common_done)) } }
         )
     }
 }

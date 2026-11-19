@@ -1,0 +1,15 @@
+config:
+  validation: true
+  warningsAsErrors: false
+
+style:
+  MagicNumber:
+    active: false
+  MaxLineLength:
+    active: false
+
+complexity:
+  LongMethod:
+    active: false
+  LargeClass:
+    active: false

@@ -12,11 +12,13 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import dagger.hilt.android.AndroidEntryPoint
 
 /**
  * Keeps the process alive while files are downloading, so a download is not killed a minute after
  * the screen locks or the app is minimized. It owns no download: AppVM still does the work.
  */
+@AndroidEntryPoint
 class DownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 

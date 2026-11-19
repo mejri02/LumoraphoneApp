@@ -1,6 +1,6 @@
 workflows:
   lumore-android:
-    name: Lumore Android APK
+    name: Lumora Android APK
     max_build_duration: 120
     instance_type: mac_mini_m2
 

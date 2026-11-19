@@ -5,6 +5,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -16,13 +17,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
- * The layout family of a theme. Most themes keep the classic Lumore layout; the newer themes
+ * The layout family of a theme. Most themes keep the classic Lumora layout; the newer themes
  * change the way the home screen and navigation are arranged, not just their colours.
  */
 enum class UiLayout { CLASSIC, CINEMA, GLASS, NEON }
@@ -78,6 +83,40 @@ class ThemeSpec(
 private val VIOLET = Color(0xFF8B5CF6)
 
 val LocalThemeSpec = compositionLocalOf<ThemeSpec?> { null }
+val LocalWallpaperDimming = compositionLocalOf { 0.4f }
+val LocalIsTelevision = compositionLocalOf { false }
+
+val LumoraTypography = Typography(
+    displayLarge = TextStyle(fontFamily = FontFamily.Default, fontSize = 36.sp, lineHeight = 44.sp, fontWeight = FontWeight.Bold),
+    headlineLarge = TextStyle(fontFamily = FontFamily.Default, fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold),
+    headlineMedium = TextStyle(fontFamily = FontFamily.Default, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold),
+    headlineSmall = TextStyle(fontFamily = FontFamily.Default, fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold),
+    titleLarge = TextStyle(fontFamily = FontFamily.Default, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
+    titleMedium = TextStyle(fontFamily = FontFamily.Default, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+    titleSmall = TextStyle(fontFamily = FontFamily.Default, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+    bodyLarge = TextStyle(fontFamily = FontFamily.Default, fontSize = 16.sp, lineHeight = 24.sp),
+    bodyMedium = TextStyle(fontFamily = FontFamily.Default, fontSize = 14.sp, lineHeight = 20.sp),
+    bodySmall = TextStyle(fontFamily = FontFamily.Default, fontSize = 12.sp, lineHeight = 18.sp),
+    labelLarge = TextStyle(fontFamily = FontFamily.Default, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+    labelMedium = TextStyle(fontFamily = FontFamily.Default, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
+    labelSmall = TextStyle(fontFamily = FontFamily.Default, fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium)
+)
+
+fun contrastRatio(foreground: Color, background: Color): Double {
+    fun luminance(color: Color): Double {
+        fun linear(component: Float): Double {
+            val value = component.toDouble()
+            return if (value <= 0.04045) value / 12.92 else Math.pow((value + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue)
+    }
+    val first = luminance(foreground)
+    val second = luminance(background)
+    return (maxOf(first, second) + 0.05) / (minOf(first, second) + 0.05)
+}
+
+private fun readableOn(color: Color): Color =
+    if (contrastRatio(Color.White, color) >= contrastRatio(Color.Black, color)) Color.White else Color.Black
 
 /** The active layout family. Classic when no theme is active. */
 @Composable
@@ -93,7 +132,8 @@ private fun imageTheme(
     focusX = focusX,
     scrim = Color((scrimAlpha shl 24) or (bg and 0xFFFFFF).toInt()),
     scheme = darkColorScheme(
-        primary = Color(accent), onPrimary = Color.White, secondary = Color(accent),
+        primary = Color(accent), onPrimary = readableOn(Color(accent)),
+        secondary = Color(accent), onSecondary = readableOn(Color(accent)),
         tertiary = lerp(Color(accent), VIOLET, 0.55f),
         background = Color(bg), surface = Color(surface),
         onSurface = Color(0xFFF1F3FA), onBackground = Color(0xFFF1F3FA),
@@ -107,7 +147,8 @@ fun baseTheme(index: Int, accent: Color): ThemeSpec = when (index) {
         name = "Midnight Blue",
         tagline = "Deep blue, calm and focused",
         scheme = darkColorScheme(
-            primary = accent, onPrimary = Color.White, secondary = Color(0xFF64B5F6),
+            primary = accent, onPrimary = readableOn(accent),
+            secondary = Color(0xFF64B5F6), onSecondary = readableOn(Color(0xFF64B5F6)),
             tertiary = lerp(accent, VIOLET, 0.55f),
             background = Color(0xFF06111F), surface = Color(0xFF0B1B2D),
             onSurface = Color(0xFFE8F2FF), onBackground = Color(0xFFE8F2FF),
@@ -118,7 +159,8 @@ fun baseTheme(index: Int, accent: Color): ThemeSpec = when (index) {
         name = "Light Premium",
         tagline = "A bright, airy living room",
         scheme = lightColorScheme(
-            primary = accent, onPrimary = Color.White, secondary = Color(0xFF52627A),
+            primary = accent, onPrimary = readableOn(accent),
+            secondary = Color(0xFF52627A), onSecondary = readableOn(Color(0xFF52627A)),
             tertiary = lerp(accent, VIOLET, 0.55f),
             background = Color(0xFFF7F8FC), surface = Color.White,
             onSurface = Color(0xFF202432), onBackground = Color(0xFF202432),
@@ -127,9 +169,10 @@ fun baseTheme(index: Int, accent: Color): ThemeSpec = when (index) {
     )
     else -> ThemeSpec(
         name = "Cinema Dark",
-        tagline = "The original Lumore look",
+        tagline = "The original Lumora look",
         scheme = darkColorScheme(
-            primary = accent, onPrimary = Color.White, secondary = accent,
+            primary = accent, onPrimary = readableOn(accent), secondary = accent,
+            onSecondary = readableOn(accent),
             tertiary = lerp(accent, VIOLET, 0.55f),
             background = Color(0xFF09090E), surface = Color(0xFF13131A),
             onSurface = Color(0xFFEDEFF5), onBackground = Color(0xFFEDEFF5),
@@ -156,13 +199,13 @@ val IMAGE_THEMES: List<ThemeSpec> = listOf(
 val NEW_THEMES: List<ThemeSpec> = listOf(
     // 1. A light, glassy interface with a list-first home screen.
     ThemeSpec(
-        name = "Lumore Aurora",
+        name = "Lumora Aurora",
         tagline = "Glass, daylight and soft gradients",
         layout = UiLayout.GLASS,
         gradient = listOf(Color(0xFFE9FBF6), Color(0xFFF2ECFF), Color(0xFFF9FBFF)),
         scheme = lightColorScheme(
-            primary = Color(0xFF0E9F8E), onPrimary = Color.White,
-            secondary = Color(0xFF7C5CFC), onSecondary = Color.White,
+            primary = Color(0xFF0E9F8E), onPrimary = Color(0xFF00221D),
+            secondary = Color(0xFF7C5CFC), onSecondary = readableOn(Color(0xFF7C5CFC)),
             tertiary = Color(0xFF7C5CFC),
             background = Color(0xFFF3FBF9), surface = Color(0xFFFFFFFF),
             onSurface = Color(0xFF102220), onBackground = Color(0xFF102220),
@@ -171,7 +214,7 @@ val NEW_THEMES: List<ThemeSpec> = listOf(
     ),
     // 2. A warm, widescreen cinema interface with top navigation and a big hero.
     ThemeSpec(
-        name = "Lumore Cinema",
+        name = "Lumora Cinema",
         tagline = "A widescreen theatre in your pocket",
         layout = UiLayout.CINEMA,
         gradient = listOf(Color(0xFF1C130A), Color(0xFF0C0805), Color(0xFF050403)),
@@ -186,12 +229,12 @@ val NEW_THEMES: List<ThemeSpec> = listOf(
     ),
     // 3. A dark neon dashboard with glowing tiles and bottom pill navigation.
     ThemeSpec(
-        name = "Lumore Neon",
+        name = "Lumora Neon",
         tagline = "Late-night arcade energy",
         layout = UiLayout.NEON,
         gradient = listOf(Color(0xFF160726), Color(0xFF0A0614), Color(0xFF040309)),
         scheme = darkColorScheme(
-            primary = Color(0xFFFF2E88), onPrimary = Color.White,
+            primary = Color(0xFFFF2E88), onPrimary = Color(0xFF1A0610),
             secondary = Color(0xFF22D3EE), onSecondary = Color(0xFF04212A),
             tertiary = Color(0xFF22D3EE),
             background = Color(0xFF05050A), surface = Color(0xFF0E0E1C),
@@ -201,7 +244,7 @@ val NEW_THEMES: List<ThemeSpec> = listOf(
     ),
     // 4. Pure black for OLED screens: saves battery and makes posters pop.
     ThemeSpec(
-        name = "Lumore AMOLED",
+        name = "Lumora AMOLED",
         tagline = "True black, posters first",
         layout = UiLayout.CLASSIC,
         scheme = darkColorScheme(
@@ -215,7 +258,7 @@ val NEW_THEMES: List<ThemeSpec> = listOf(
     ),
     // 5. Deep teal glass with a cool gradient.
     ThemeSpec(
-        name = "Lumore Ocean",
+        name = "Lumora Ocean",
         tagline = "Deep teal glass, cool and quiet",
         layout = UiLayout.GLASS,
         gradient = listOf(Color(0xFF062B33), Color(0xFF08141F), Color(0xFF050B14)),
@@ -230,7 +273,7 @@ val NEW_THEMES: List<ThemeSpec> = listOf(
     ),
     // 6. Warm sunset tones with the widescreen layout.
     ThemeSpec(
-        name = "Lumore Sunset",
+        name = "Lumora Sunset",
         tagline = "Amber and rose, golden hour",
         layout = UiLayout.CINEMA,
         gradient = listOf(Color(0xFF2B0F1A), Color(0xFF180A14), Color(0xFF0A0509)),
@@ -245,13 +288,13 @@ val NEW_THEMES: List<ThemeSpec> = listOf(
     ),
     // 7. A light rose theme: soft glass cards on a blush gradient.
     ThemeSpec(
-        name = "Lumore Rose",
+        name = "Lumora Rose",
         tagline = "Blush light, soft and friendly",
         layout = UiLayout.GLASS,
         gradient = listOf(Color(0xFFFFF1F5), Color(0xFFFCEBFF), Color(0xFFFFF8FA)),
         scheme = lightColorScheme(
             primary = Color(0xFFD9266B), onPrimary = Color.White,
-            secondary = Color(0xFF8E4DFF), onSecondary = Color.White,
+            secondary = Color(0xFF8E4DFF), onSecondary = readableOn(Color(0xFF8E4DFF)),
             tertiary = Color(0xFF8E4DFF),
             background = Color(0xFFFFF6F9), surface = Color(0xFFFFFFFF),
             onSurface = Color(0xFF2A1520), onBackground = Color(0xFF2A1520),
@@ -278,8 +321,12 @@ fun themeAt(index: Int, accent: Color): ThemeSpec {
 @Composable
 fun Modifier.themeBackground(): Modifier {
     val spec = LocalThemeSpec.current
+    val dimming = LocalWallpaperDimming.current.coerceIn(0f, 0.8f)
     val gradient = spec?.gradient
-    if (gradient != null) return this.background(Brush.linearGradient(gradient))
+    if (gradient != null) {
+        return this.background(Brush.linearGradient(gradient))
+            .background(Color.Black.copy(alpha = dimming))
+    }
     val img = spec?.img
     if (img != null) {
         return this.background(Color.Black)
@@ -287,7 +334,7 @@ fun Modifier.themeBackground(): Modifier {
                 painterResource(img), sizeToIntrinsics = false,
                 alignment = BiasAlignment(spec.focusX * 2f - 1f, 0f), contentScale = ContentScale.Crop
             )
-            .background(spec.scrim)
+            .background(Color.Black.copy(alpha = dimming))
     }
     return this.background(MaterialTheme.colorScheme.background)
 }

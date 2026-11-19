@@ -12,12 +12,14 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import dagger.hilt.android.AndroidEntryPoint
 
 /**
  * Keeps the process alive while a video is playing, so audio and live streams do not get cut a few
  * minutes after the screen locks or the app is minimized. It owns no player: AppVM still does.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@AndroidEntryPoint
 class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 

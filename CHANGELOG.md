@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.12.0
+- Updated Kotlin/Compose, Media3, Coil and AndroidX build dependencies; added non-release CI build, test and static-analysis checks.
+- Added adaptive navigation, TV focus styling, category search/refresh, pinned recent categories, loading placeholders and illustrated empty states.
+- Added shared typography, WCAG contrast checks, wallpaper dimming and more accessibility semantics.
+- Added player gestures, a live-channel picker and temporary VOD speed boost without changing existing key controls.
+- Added explicit user-initiated crash-log sharing and archived legacy web/TV source trees outside the Android module.
+- Arabic/French localization and RTL support were explicitly deferred.
+
 ## 1.11.0
 - Adult PIN stored as a salted hash; lockout after 5 wrong tries; old PINs upgraded.
 - Fixed: a failed Keystore decryption could overwrite a saved password with an empty one.
