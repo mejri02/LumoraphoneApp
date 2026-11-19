@@ -49,6 +49,7 @@ fun DetailScreen(
     )
     val req = vm.playing
     val full = req != null && vm.full
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     fun toggleFull() {
         if (full) {
@@ -110,7 +111,7 @@ fun DetailScreen(
                     DetailContent(
                         vm,
                         item,
-                        if (req != null) playerH else 0.dp,
+                        if (req != null) statusTop + playerH else 0.dp,
                         req != null
                     )
                 }
@@ -122,7 +123,7 @@ fun DetailScreen(
                         modifier = when {
                             full -> Modifier.fillMaxSize().align(Alignment.TopStart)
                             expandedWindow -> Modifier.fillMaxWidth(0.5f).fillMaxHeight().align(Alignment.TopStart)
-                            else -> Modifier.fillMaxWidth().height(playerH).align(Alignment.TopStart)
+                            else -> Modifier.fillMaxWidth().padding(top = statusTop).height(playerH).align(Alignment.TopStart)
                         },
                         contentAlignment = Alignment.Center
                     ) {
