@@ -647,7 +647,7 @@ fun GlassSurface(modifier: Modifier = Modifier, shape: RoundedCornerShape = Roun
     ) { Column(Modifier.padding(14.dp), content = content) }
 }
 
-/** The Lumore word mark: gradient tile with an L, used on the home bar and in About. */
+/** The Lumora word mark: gradient tile with an L, used on the home bar and in About. */
 @Composable
 fun BrandMark(size: Dp = 34.dp, showName: Boolean = true, subtitle: String? = null, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
@@ -661,7 +661,7 @@ fun BrandMark(size: Dp = 34.dp, showName: Boolean = true, subtitle: String? = nu
             Spacer(Modifier.width(9.dp))
             Column {
                 Text(
-                    "LUMORE", color = MaterialTheme.colorScheme.onSurface, fontSize = MaterialTheme.typography.bodyLarge.fontSize,
+                    "LUMORA", color = MaterialTheme.colorScheme.onSurface, fontSize = MaterialTheme.typography.bodyLarge.fontSize,
                     fontWeight = FontWeight.Black, letterSpacing = 2.6.sp
                 )
                 Text(

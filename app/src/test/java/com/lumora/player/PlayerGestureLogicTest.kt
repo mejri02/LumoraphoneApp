@@ -1,7 +1,9 @@
 package com.lumora.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerGestureLogicTest {
@@ -26,5 +28,14 @@ class PlayerGestureLogicTest {
         assertEquals(0, steppedIndex(3, 1, -1))
         assertNull(steppedIndex(3, 0, -1))
         assertNull(steppedIndex(3, 2, 1))
+    }
+
+    @Test
+    fun liveZappingReusesThePlayerOnlyWithinTheSameSource() {
+        assertTrue(canReuseLivePlayer(true, "live", "live", "source", "source", false))
+        assertFalse(canReuseLivePlayer(false, "live", "live", "source", "source", false))
+        assertFalse(canReuseLivePlayer(true, "vod", "live", "source", "source", false))
+        assertFalse(canReuseLivePlayer(true, "live", "live", "source", "other", false))
+        assertFalse(canReuseLivePlayer(true, "live", "live", "source", "source", true))
     }
 }

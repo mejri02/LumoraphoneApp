@@ -933,7 +933,7 @@ private fun HomeCinema(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit)
             Box(Modifier.padding(16.dp)) {
                 HeroBanner(
                     item = hero,
-                    kicker = if (hero.kind == "live") "Live on Lumore" else "Featured tonight",
+                    kicker = if (hero.kind == "live") "Live on Lumora" else "Featured tonight",
                     subtitle = listOf(hero.group, hero.plot).filter { it.isNotBlank() }.joinToString("  ·  "),
                     onPlay = { navigator.openItem(hero, true) },
                     onDetails = { navigator.openItem(hero, false) }

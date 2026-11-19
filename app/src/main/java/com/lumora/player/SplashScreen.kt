@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 /**
- * The first screen of the app: a dark stage, the animated Lumore mark, the word mark and the
+ * The first screen of the app: a dark stage, the animated Lumora mark, the word mark and the
  * "developed by Mejri02" credit. It dismisses itself after the intro and never blocks playback.
  */
 @Composable
@@ -109,7 +109,7 @@ fun SplashScreen(onDone: () -> Unit) {
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                // Play mark inside an orbit — the same idea as the Lumore launcher icon.
+                // Play mark inside an orbit — the same idea as the Lumora launcher icon.
                 androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
@@ -135,7 +135,7 @@ fun SplashScreen(onDone: () -> Unit) {
 
             // ---- word mark ----
             Text(
-                "LUMORE",
+                "LUMORA",
                 style = TextStyle(
                     brush = Brush.horizontalGradient(
                         listOf(Color.White, Color(0xFFDCE7FF), Color.White)

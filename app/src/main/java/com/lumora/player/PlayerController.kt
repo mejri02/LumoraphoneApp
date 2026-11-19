@@ -140,6 +140,24 @@ class PlayerController @Inject constructor(
         }
     }
 
+    /**
+     * Changes the stream on an already-running player. Keeping the ExoPlayer and PlayerView
+     * instance is important for live zapping: replacing the media item avoids a route/surface
+     * teardown and keeps fullscreen orientation stable.
+     */
+    fun switchMediaItem(player: ExoPlayer, req: PlayReq) {
+        val target = splitStreamHeaders(req.url)
+        player.setMediaItem(
+            MediaItem.Builder()
+                .setUri(target.url)
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(req.title).build())
+                .build()
+        )
+        player.playWhenReady = true
+        player.prepare()
+        PlaybackService.start(context, req.title)
+    }
+
     fun isTransientError(error: PlaybackException): Boolean = when (error.errorCode) {
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,

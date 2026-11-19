@@ -25,3 +25,17 @@ internal fun steppedIndex(size: Int, currentIndex: Int, delta: Int): Int? {
     val next = currentIndex + delta
     return next.takeIf { size > 0 && currentIndex in 0 until size && it in 0 until size }
 }
+
+internal fun canReuseLivePlayer(
+    playerExists: Boolean,
+    currentKind: String,
+    nextKind: String,
+    currentSourceId: String?,
+    nextSourceId: String?,
+    casting: Boolean
+): Boolean =
+    playerExists &&
+        !casting &&
+        currentKind == "live" &&
+        nextKind == "live" &&
+        currentSourceId == nextSourceId

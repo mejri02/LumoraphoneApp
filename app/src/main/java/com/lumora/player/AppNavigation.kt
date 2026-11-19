@@ -5,10 +5,12 @@
 
 package com.lumora.player
 
+import android.app.Activity
 import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
 import android.content.pm.PackageManager
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,6 +36,9 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.navigation.NavDestination
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -491,17 +496,61 @@ fun Root(vm: AppVM) {
                             }
                         }
                         composable<PlayerRoute> {
-                            val item = vm.detail
-                            if (item == null) {
+                            val request = vm.playing
+                            val activity = LocalContext.current as? Activity
+
+                            fun exitPlayer() {
+                                vm.full = false
+                                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                navController.popBackStack()
+                            }
+
+                            LaunchedEffect(Unit) {
+                                vm.full = true
+                                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            }
+                            DisposableEffect(Unit) {
+                                val window = activity?.window
+                                val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+                                if (window != null) {
+                                    WindowCompat.setDecorFitsSystemWindows(window, false)
+                                }
+                                controller?.systemBarsBehavior =
+                                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                                controller?.hide(WindowInsetsCompat.Type.systemBars())
+                                if (window != null && android.os.Build.VERSION.SDK_INT >= 28) {
+                                    window.attributes = window.attributes.apply {
+                                        layoutInDisplayCutoutMode =
+                                            android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                                    }
+                                }
+                                onDispose {
+                                    controller?.show(WindowInsetsCompat.Type.systemBars())
+                                    if (!vm.full) {
+                                        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                    }
+                                }
+                            }
+                            BackHandler(enabled = request != null) { exitPlayer() }
+
+                            if (request == null) {
                                 LaunchedEffect(Unit) { navController.popBackStack() }
                             } else {
-                                LaunchedEffect(item.key) { vm.full = true }
-                                DetailScreen(
-                                    vm,
-                                    item,
-                                    fullscreenRoute = true,
-                                    onExitPlayer = { navController.popBackStack() }
-                                )
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black)
+                                ) {
+                                    PlayerPane(
+                                        vm = vm,
+                                        req = request,
+                                        full = true,
+                                        pip = false,
+                                        onToggleFull = ::exitPlayer,
+                                        onBack = ::exitPlayer,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             }
                         }
                         composable<SettingsRoute> { backStackEntry ->

@@ -16,7 +16,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -37,10 +36,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.consume
 import androidx.compose.ui.input.pointer.pointerInput
-import android.os.SystemClock
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,10 +49,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.launch
 
 fun fmtTime(ms: Long): String {
     if (ms <= 0L) return "0:00"
@@ -234,127 +229,93 @@ fun PlayerPane(
         if (!pip) {
             var gestureValue by remember { mutableFloatStateOf(0f) }
             var gestureSide by remember { mutableIntStateOf(-1) }
+            var gestureStartLevel by remember { mutableFloatStateOf(0f) }
+            var gestureStartY by remember { mutableFloatStateOf(0f) }
+            var dragActive by remember { mutableStateOf(false) }
+            var hideIndicatorToken by remember { mutableIntStateOf(0) }
             val audioManager = remember(ctx) { ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager }
             val activityWindow = remember(ctx) { (ctx as? Activity)?.window }
-            // One pointer layer owns taps, double-taps, long-press and vertical drags. It does not
-            // consume the down event; it only consumes motion after a vertical touch-slop win.
-            var indicatorGeneration = 0
-            Box(
-                Modifier.fillMaxSize().pointerInput(live, full) {
-                    coroutineScope {
-                        var pendingTap: Job? = null
-                        var lastTapAt = 0L
-                        var lastTapPosition = Offset.Zero
 
-                        fun dispatchTap(position: Offset) {
-                            val now = SystemClock.uptimeMillis()
-                            val doubleTap = lastTapAt > 0L &&
-                                now - lastTapAt <= viewConfiguration.doubleTapTimeoutMillis &&
-                                (position - lastTapPosition).getDistance() <= viewConfiguration.touchSlop * 2f
-                            if (doubleTap) {
-                                pendingTap?.cancel()
-                                pendingTap = null
-                                lastTapAt = 0L
-                                if (!live) seekBy(if (position.x < size.width / 2f) -10_000L else 10_000L)
-                            } else {
-                                pendingTap?.cancel()
-                                lastTapAt = now
-                                lastTapPosition = position
-                                pendingTap = launch {
-                                    delay(viewConfiguration.doubleTapTimeoutMillis.toLong())
-                                    if (lastTapAt == now) {
-                                        show = !show
-                                        tick++
-                                        lastTapAt = 0L
-                                    }
-                                }
-                            }
-                        }
-
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val downAt = SystemClock.uptimeMillis()
-                            var axis = GestureAxis.NONE
-                            var longPressed = false
-                            var indicatorSide = -1
-                            val window = activityWindow
-                            val attrs = window?.attributes
-                            val startBrightness = attrs?.screenBrightness?.takeIf { it >= 0f } ?: 0.5f
-                            val maxVolume = audioManager.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
-                            val startVolume = if (maxVolume > 0) {
-                                audioManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / maxVolume
-                            } else {
-                                0f
-                            }
-                            while (true) {
-                                val event = if (axis == GestureAxis.NONE && !longPressed) {
-                                    val remaining = (
-                                        viewConfiguration.longPressTimeoutMillis -
-                                            (SystemClock.uptimeMillis() - downAt)
-                                        ).coerceAtLeast(1L)
-                                    withTimeoutOrNull(remaining) { awaitPointerEvent() }
-                                } else {
-                                    awaitPointerEvent()
-                                }
-                                if (event == null) {
-                                    longPressed = true
-                                    if (!live) {
-                                        previousSpeed = exo.playbackParameters.speed
-                                        exo.setPlaybackSpeed(2f)
-                                        hint = ctx.getString(R.string.player_speed_temporary)
-                                        temporarySpeed = true
-                                        tick++
-                                    }
-                                    continue
-                                }
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    if (axis == GestureAxis.VERTICAL) {
-                                        val generation = indicatorGeneration
-                                        launch {
-                                            delay(700L)
-                                            if (indicatorGeneration == generation) gestureSide = -1
-                                        }
-                                    } else if (axis == GestureAxis.NONE && !longPressed) {
-                                        dispatchTap(down.position)
-                                    }
-                                    break
-                                }
-
-                                if (axis == GestureAxis.NONE && !longPressed) {
-                                    val delta = change.position - down.position
-                                    axis = classifyGesture(delta.x, delta.y, viewConfiguration.touchSlop)
-                                    if (axis == GestureAxis.VERTICAL) {
-                                        indicatorSide = if (down.position.x < size.width / 2f) 0 else 1
-                                        gestureSide = indicatorSide
-                                        indicatorGeneration++
-                                        gestureValue = if (indicatorSide == 0) startBrightness else startVolume
-                                    }
-                                }
-                                if (axis == GestureAxis.VERTICAL) {
-                                    val upwardDelta = down.position.y - change.position.y
-                                    val level = verticalGestureProgress(
-                                        if (indicatorSide == 0) startBrightness else startVolume,
-                                        upwardDelta,
-                                        size.height.toFloat()
-                                    )
-                                    gestureValue = level
-                                    if (indicatorSide == 0 && window != null) {
-                                        window.attributes = window.attributes.apply { screenBrightness = level.coerceAtLeast(0.05f) }
-                                    } else if (indicatorSide == 1 && maxVolume > 0) {
-                                        val volume = (level * maxVolume).toInt().coerceIn(0, maxVolume)
-                                        audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, volume, 0)
-                                        gestureValue = volume.toFloat() / maxVolume
-                                    }
-                                    change.consume()
-                                } else if (axis == GestureAxis.HORIZONTAL) {
-                                    // Horizontal swipes are neither taps nor brightness/volume gestures.
-                                    break
-                                }
-                            }
-                        }
-                    }
+            LaunchedEffect(hideIndicatorToken, dragActive) {
+                if (hideIndicatorToken > 0 && !dragActive) {
+                    val token = hideIndicatorToken
+                    delay(700L)
+                    if (hideIndicatorToken == token && !dragActive) gestureSide = -1
                 }
+            }
+
+            // One visual gesture layer owns taps and vertical drags. Tap recognition does not
+            // activate the brightness/volume UI; the drag detector only wins after touch slop.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(live, full) {
+                        detectTapGestures(
+                            onTap = {
+                                show = !show
+                                tick++
+                            },
+                            onDoubleTap = { position ->
+                                if (!live) seekBy(if (position.x < size.width / 2f) -10_000L else 10_000L)
+                            },
+                            onLongPress = {
+                                if (!live) {
+                                    previousSpeed = exo.playbackParameters.speed
+                                    exo.setPlaybackSpeed(2f)
+                                    hint = ctx.getString(R.string.player_speed_temporary)
+                                    temporarySpeed = true
+                                    tick++
+                                }
+                            }
+                        )
+                    }
+                    .pointerInput(live, full) {
+                        val window = activityWindow
+                        val maxVolume = audioManager.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+                        detectVerticalDragGestures(
+                            onDragStart = { start ->
+                                dragActive = true
+                                hideIndicatorToken++
+                                gestureSide = if (start.x < size.width / 2f) 0 else 1
+                                val attrs = window?.attributes
+                                val brightness = attrs?.screenBrightness?.takeIf { it >= 0f } ?: 0.5f
+                                val volume = if (maxVolume > 0) {
+                                    audioManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / maxVolume
+                                } else {
+                                    0f
+                                }
+                                gestureStartLevel = if (gestureSide == 0) brightness else volume
+                                gestureValue = gestureStartLevel
+                                gestureStartY = start.y
+                            },
+                            onVerticalDrag = { change, _ ->
+                                val level = verticalGestureProgress(
+                                    gestureStartLevel,
+                                    gestureStartY - change.position.y,
+                                    size.height.toFloat()
+                                )
+                                gestureValue = level
+                                if (gestureSide == 0 && window != null) {
+                                    window.attributes = window.attributes.apply {
+                                        screenBrightness = level.coerceAtLeast(0.05f)
+                                    }
+                                } else if (gestureSide == 1 && maxVolume > 0) {
+                                    val volume = (level * maxVolume).toInt().coerceIn(0, maxVolume)
+                                    audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, volume, 0)
+                                    gestureValue = volume.toFloat() / maxVolume
+                                }
+                                change.consume()
+                            },
+                            onDragEnd = {
+                                dragActive = false
+                                hideIndicatorToken++
+                            },
+                            onDragCancel = {
+                                dragActive = false
+                                gestureSide = -1
+                            }
+                        )
+                    }
             )
             if (gestureSide >= 0) {
                 val label = stringResource(if (gestureSide == 0) R.string.player_brightness else R.string.player_volume)
@@ -413,7 +374,6 @@ fun PlayerPane(
             Row(
                 Modifier.fillMaxWidth().align(Alignment.TopCenter)
                     .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
-                    .then(if (full) Modifier.displayCutoutPadding() else Modifier)
                     .padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -459,7 +419,6 @@ fun PlayerPane(
             Column(
                 Modifier.fillMaxWidth().align(Alignment.BottomCenter)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
-                    .then(if (full) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier)
                     .padding(horizontal = 12.dp)
             ) {
                 if (!live) {

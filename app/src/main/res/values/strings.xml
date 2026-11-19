@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Lumore</string>
+    <string name="app_name">Lumora</string>
     <string name="app_tagline">IPTV Player</string>
     <string name="brand_credit">Designed &amp; developed by Mejri02</string>
 
@@ -116,11 +116,11 @@
     <string name="error_unknown">Unknown error</string>
     <string name="common_unknown">Unknown</string>
 
-    <string name="home_welcome">Welcome to Lumore</string>
+    <string name="home_welcome">Welcome to Lumora</string>
     <string name="home_add_source_description">Add your Xtream, Stalker or M3U source to start watching.</string>
     <string name="home_what_watching">What are we watching?</string>
     <string name="home_your_library">Your library</string>
-    <string name="home_tonight_on_lumore">TONIGHT ON LUMORE</string>
+    <string name="home_tonight_on_lumore">TONIGHT ON LUMORA</string>
     <string name="home_continue_watching">Continue watching</string>
     <string name="home_channels">Channels</string>
     <string name="home_movies">Movies</string>
@@ -244,7 +244,7 @@
     <string name="settings_share_crash_log_subject">Lumora crash report</string>
     <string name="settings_share_failed">Could not open the share sheet</string>
     <string name="settings_privacy_summary">Your playlists and credentials stay on this device. No ads, no analytics.</string>
-    <string name="settings_version">Lumore %1$s</string>
+    <string name="settings_version">Lumora %1$s</string>
 
     <string name="source_xtream">Xtream Codes</string>
     <string name="source_m3u">M3U playlist URL</string>
@@ -432,16 +432,16 @@
     <string name="theme_dusk_rooftop">Dusk Rooftop</string>
     <string name="theme_naruto_sage_gold">Naruto · Sage Gold</string>
     <string name="theme_naruto_rasengan">Naruto · Rasengan</string>
-    <string name="theme_lumore_aurora">Lumore Aurora</string>
-    <string name="theme_lumore_cinema">Lumore Cinema</string>
-    <string name="theme_lumore_neon">Lumore Neon</string>
-    <string name="theme_lumore_amoled">Lumore AMOLED</string>
-    <string name="theme_lumore_ocean">Lumore Ocean</string>
-    <string name="theme_lumore_sunset">Lumore Sunset</string>
-    <string name="theme_lumore_rose">Lumore Rose</string>
+    <string name="theme_lumore_aurora">Lumora Aurora</string>
+    <string name="theme_lumore_cinema">Lumora Cinema</string>
+    <string name="theme_lumore_neon">Lumora Neon</string>
+    <string name="theme_lumore_amoled">Lumora AMOLED</string>
+    <string name="theme_lumore_ocean">Lumora Ocean</string>
+    <string name="theme_lumore_sunset">Lumora Sunset</string>
+    <string name="theme_lumore_rose">Lumora Rose</string>
     <string name="theme_tagline_midnight_blue">Deep blue, calm and focused</string>
     <string name="theme_tagline_light_premium">A bright, airy living room</string>
-    <string name="theme_tagline_cinema_dark">The original Lumore look</string>
+    <string name="theme_tagline_cinema_dark">The original Lumora look</string>
     <string name="theme_tagline_blue_sky">Open sky, clean and calm</string>
     <string name="theme_tagline_upside_down_sky">A warm glow in a deep night sky</string>
     <string name="theme_tagline_violet_street">Violet lights on a quiet street</string>

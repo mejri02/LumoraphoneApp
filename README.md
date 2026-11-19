@@ -1,14 +1,14 @@
 <p align="center">
-  <img src="docs/icon.png" alt="Lumore app icon" width="120">
+  <img src="docs/icon.png" alt="Lumora app icon" width="120">
 </p>
 
-# Lumore
+# Lumora
 
 **A modern IPTV player for Android and Android TV.**
 Designed & developed by **Mejri02**.
 
-Lumore gives you a fast, good-looking interface for your own IPTV service — live TV, movies and
-series from Xtream Codes, a Stalker portal or an M3U/M3U8 playlist. Lumore does not provide, host
+Lumora gives you a fast, good-looking interface for your own IPTV service — live TV, movies and
+series from Xtream Codes, a Stalker portal or an M3U/M3U8 playlist. Lumora does not provide, host
 or distribute any channels, movies or subscriptions.
 
 ## What is new in 1.12.0
@@ -63,8 +63,8 @@ Arabic/French translations, per-app language selection and RTL support were expl
 
 ## What is new in 1.9.0
 
-- **Four new themes** - Lumore AMOLED (true black), Lumore Ocean (teal glass), Lumore Sunset (warm widescreen)
-  and Lumore Rose (light blush glass). There are now 17 themes. Existing theme numbers are unchanged, so saved
+- **Four new themes** - Lumora AMOLED (true black), Lumora Ocean (teal glass), Lumora Sunset (warm widescreen)
+  and Lumora Rose (light blush glass). There are now 17 themes. Existing theme numbers are unchanged, so saved
   themes and backups keep working.
 - **Theme polish** - every theme now has its own secondary accent, a matching corner style for dialogs, chips
   and fields, a tagline, and a richer preview in Settings. Hard-coded greys that were unreadable on the light
@@ -100,19 +100,19 @@ Arabic/French translations, per-app language selection and RTL support were expl
 
 ## Highlights in 1.8.1
 
-- **Animated launch screen** — the Lumore mark, word mark and the "Developed by Mejri02" credit
+- **Animated launch screen** — the Lumora mark, word mark and the "Developed by Mejri02" credit
   on a dark stage, with a soft breathing glow.
 - **Four completely different interface families** — Classic (the original look), plus brand-new
   **Cinema**, **Glass** and **Neon** home screens with their own navigation, cards and artwork.
-- **Three new themes** — Lumore Aurora (soft light glass), Lumore Cinema (warm widescreen) and
-  Lumore Neon (dark dashboard) — alongside the 3 base themes and 7 photo themes, for **13 themes**
+- **Three new themes** — Lumora Aurora (soft light glass), Lumora Cinema (warm widescreen) and
+  Lumora Neon (dark dashboard) — alongside the 3 base themes and 7 photo themes, for **13 themes**
   in total. Existing themes are unchanged.
 - **Sleep timer** in the player (15 min – 2 h) with a live countdown.
 - **Video scaling** — Fit / Zoom / Stretch, remembered between sessions.
 - **Recent searches** and a faster indexed search across live, movies and series.
 - **Stalker portal support** (MAC-based portals) (LibVLC fallback has since been removed)
   that ExoPlayer cannot open.
-- **Brand refresh** — Lumore word mark, branded About screen with the Mejri02 credit, launcher name.
+- **Brand refresh** — Lumora word mark, branded About screen with the Mejri02 credit, launcher name.
 - **Stability work** — safer M3U parsing, atomic catalog cache, reusable HTTP clients, clearer
   player errors, confirmation dialogs for destructive actions, and many theme/contrast fixes.
 
@@ -150,7 +150,7 @@ Arabic/French translations, per-app language selection and RTL support were expl
 - Adult categories can be locked behind a 4-digit PIN (stored hashed, with a lockout after repeated wrong tries).
 
 **Cast to Samsung TV**
-- Pair with the Lumore TV app on a Samsung Tizen TV over the same Wi-Fi network.
+- Pair with the Lumora TV app on a Samsung Tizen TV over the same Wi-Fi network.
 - Casting works only with the Samsung Tizen app, not other TV brands or Android TV.
 
 **Data**
@@ -197,7 +197,7 @@ export KEY_ALIAS=...
 
 ## Privacy
 
-Lumore only talks to the IPTV server you configure (and, for Stalker portals, its
+Lumora only talks to the IPTV server you configure (and, for Stalker portals, its
 relay). No telemetry, no ads, no third-party analytics. Playlists and credentials stay in the
 app's private storage. See [PRIVACY.md](PRIVACY.md) for details, including what the Stalker relay sees.
 
@@ -212,5 +212,5 @@ app's private storage. See [PRIVACY.md](PRIVACY.md) for details, including what 
 
 ## Disclaimer
 
-Lumore is a player only. You must supply your own legal IPTV subscription and content. The
+Lumora is a player only. You must supply your own legal IPTV subscription and content. The
 developer does not host, provide or endorse any streams.

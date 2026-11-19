@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * The layout family of a theme. Most themes keep the classic Lumore layout; the newer themes
+ * The layout family of a theme. Most themes keep the classic Lumora layout; the newer themes
  * change the way the home screen and navigation are arranged, not just their colours.
  */
 enum class UiLayout { CLASSIC, CINEMA, GLASS, NEON }
@@ -169,7 +169,7 @@ fun baseTheme(index: Int, accent: Color): ThemeSpec = when (index) {
     )
     else -> ThemeSpec(
         name = "Cinema Dark",
-        tagline = "The original Lumore look",
+        tagline = "The original Lumora look",
         scheme = darkColorScheme(
             primary = accent, onPrimary = readableOn(accent), secondary = accent,
             onSecondary = readableOn(accent),
@@ -199,7 +199,7 @@ val IMAGE_THEMES: List<ThemeSpec> = listOf(
 val NEW_THEMES: List<ThemeSpec> = listOf(
     // 1. A light, glassy interface with a list-first home screen.
     ThemeSpec(
-        name = "Lumore Aurora",
+        name = "Lumora Aurora",
         tagline = "Glass, daylight and soft gradients",
         layout = UiLayout.GLASS,
         gradient = listOf(Color(0xFFE9FBF6), Color(0xFFF2ECFF), Color(0xFFF9FBFF)),
@@ -214,7 +214,7 @@ val NEW_THEMES: List<ThemeSpec> = listOf(
     ),
     // 2. A warm, widescreen cinema interface with top navigation and a big hero.
     ThemeSpec(
-        name = "Lumore Cinema",
+        name = "Lumora Cinema",
         tagline = "A widescreen theatre in your pocket",
         layout = UiLayout.CINEMA,
         gradient = listOf(Color(0xFF1C130A), Color(0xFF0C0805), Color(0xFF050403)),
@@ -229,7 +229,7 @@ val NEW_THEMES: List<ThemeSpec> = listOf(
     ),
     // 3. A dark neon dashboard with glowing tiles and bottom pill navigation.
     ThemeSpec(
-        name = "Lumore Neon",
+        name = "Lumora Neon",
         tagline = "Late-night arcade energy",
         layout = UiLayout.NEON,
         gradient = listOf(Color(0xFF160726), Color(0xFF0A0614), Color(0xFF040309)),
@@ -244,7 +244,7 @@ val NEW_THEMES: List<ThemeSpec> = listOf(
     ),
     // 4. Pure black for OLED screens: saves battery and makes posters pop.
     ThemeSpec(
-        name = "Lumore AMOLED",
+        name = "Lumora AMOLED",
         tagline = "True black, posters first",
         layout = UiLayout.CLASSIC,
         scheme = darkColorScheme(
@@ -258,7 +258,7 @@ val NEW_THEMES: List<ThemeSpec> = listOf(
     ),
     // 5. Deep teal glass with a cool gradient.
     ThemeSpec(
-        name = "Lumore Ocean",
+        name = "Lumora Ocean",
         tagline = "Deep teal glass, cool and quiet",
         layout = UiLayout.GLASS,
         gradient = listOf(Color(0xFF062B33), Color(0xFF08141F), Color(0xFF050B14)),
@@ -273,7 +273,7 @@ val NEW_THEMES: List<ThemeSpec> = listOf(
     ),
     // 6. Warm sunset tones with the widescreen layout.
     ThemeSpec(
-        name = "Lumore Sunset",
+        name = "Lumora Sunset",
         tagline = "Amber and rose, golden hour",
         layout = UiLayout.CINEMA,
         gradient = listOf(Color(0xFF2B0F1A), Color(0xFF180A14), Color(0xFF0A0509)),
@@ -288,7 +288,7 @@ val NEW_THEMES: List<ThemeSpec> = listOf(
     ),
     // 7. A light rose theme: soft glass cards on a blush gradient.
     ThemeSpec(
-        name = "Lumore Rose",
+        name = "Lumora Rose",
         tagline = "Blush light, soft and friendly",
         layout = UiLayout.GLASS,
         gradient = listOf(Color(0xFFFFF1F5), Color(0xFFFCEBFF), Color(0xFFFFF8FA)),

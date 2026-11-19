@@ -62,8 +62,6 @@ fun DetailScreen(
             act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             if (fullscreenRoute) onExitPlayer()
         } else {
-            vm.full = true
-            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             onOpenPlayer()
         }
     }
@@ -72,7 +70,7 @@ fun DetailScreen(
         val w = act.window
         val c = WindowCompat.getInsetsController(w, w.decorView)
         if (full) {
-            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            WindowCompat.setDecorFitsSystemWindows(w, false)
             c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             c.hide(WindowInsetsCompat.Type.systemBars())
         } else {
@@ -81,24 +79,16 @@ fun DetailScreen(
         onDispose { }
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            // A route transition from DetailRoute to PlayerRoute briefly disposes the
-            // detail instance while another DetailScreen remains in fullscreen. Avoid
-            // undoing the new route's orientation/inset state during that transition.
-            if (!fullscreenRoute && !vm.full) {
-                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                val w = act.window
-                WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-    }
-
     BackHandler(enabled = !vm.pip) {
         if (full) toggleFull() else if (req != null) vm.minimize() else vm.closeDetail()
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().themeBackground().blockTouches()) {
+    val rootModifier = if (full) {
+        Modifier.fillMaxSize().background(Color.Black)
+    } else {
+        Modifier.fillMaxSize().themeBackground()
+    }
+    BoxWithConstraints(rootModifier) {
         val playerH = maxWidth * 9f / 16f
         if (vm.pip && req != null) {
             PlayerPane(vm, req, full = true, pip = true, onToggleFull = {}, onBack = {}, modifier = Modifier.fillMaxSize())

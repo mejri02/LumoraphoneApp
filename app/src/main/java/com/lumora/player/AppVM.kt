@@ -830,14 +830,38 @@ class AppVM @Inject constructor(
     }
 
     fun startPlayback(req: PlayReq) {
+        val scheme = runCatching { android.net.Uri.parse(req.url).scheme?.lowercase().orEmpty() }.getOrDefault("")
+        val reuseLivePlayer = canReuseLivePlayer(
+            playerExists = exo != null,
+            currentKind = playerKind,
+            nextKind = req.kind,
+            currentSourceId = playing?.src?.id,
+            nextSourceId = req.src?.id,
+            casting = castOn && TvLink.paired()
+        )
         playing = req
         minimized = false
-        val scheme = runCatching { android.net.Uri.parse(req.url).scheme?.lowercase().orEmpty() }.getOrDefault("")
         if (scheme in setOf("rtmp", "rtmps", "rtmpe", "rtmpt", "rtp", "udp", "mms", "mmsh", "mmsu")) {
             releasePlayer()
             // Leaving `playing` set would leave an empty black player area on the detail page.
             playing = null
             message = text(R.string.message_unsupported_stream, scheme)
+            return
+        }
+        if (reuseLivePlayer) {
+            val player = exo ?: return
+            playerUrl = req.url
+            playerItem = req.item
+            playerKind = req.kind
+            playerError = ""
+            buffering = true
+            resumed = false
+            resumeAt = 0L
+            playerController.resetLiveFormatFallback()
+            playerController.resetLiveAutoRetryCount()
+            playerController.resetPlaybackRetries()
+            playerController.switchMediaItem(player, req)
+            watchLiveStall(player, req)
             return
         }
         ensurePlayer(req)
@@ -941,23 +965,26 @@ class AppVM @Inject constructor(
 
         // Some IPTV servers silently stop sending data without raising a player error.
         // Watch live playback for a prolonged stall and reconnect to the same channel.
-        if (req.kind == "live") {
-            playerController.watchLiveStall(
-                player = p,
-                isCurrent = { exo === p && playing?.url == req.url },
-                onRetry = { attempt ->
-                    playerError = text(R.string.error_playback_live_reconnecting, attempt)
-                    buffering = true
-                },
-                onRetriesExhausted = {
-                    playerError = text(R.string.error_playback_live_retries_exhausted)
-                    buffering = false
-                },
-                onReconnectFailed = {
-                    playerError = text(R.string.error_playback_live_reconnect_failed)
-                }
-            )
-        }
+        watchLiveStall(p, req)
+    }
+
+    private fun watchLiveStall(player: ExoPlayer, req: PlayReq) {
+        if (req.kind != "live") return
+        playerController.watchLiveStall(
+            player = player,
+            isCurrent = { exo === player && playing?.url == req.url },
+            onRetry = { attempt ->
+                playerError = text(R.string.error_playback_live_reconnecting, attempt)
+                buffering = true
+            },
+            onRetriesExhausted = {
+                playerError = text(R.string.error_playback_live_retries_exhausted)
+                buffering = false
+            },
+            onReconnectFailed = {
+                playerError = text(R.string.error_playback_live_reconnect_failed)
+            }
+        )
     }
 
     /**

@@ -1,6 +1,6 @@
 # Privacy
 
-Lumore is an IPTV **player**. It does not provide channels, movies or subscriptions.
+Lumora is an IPTV **player**. It does not provide channels, movies or subscriptions.
 
 ## What the app stores (on your device only)
 - Your sources (URL, username, password / MAC address). Passwords and MAC addresses are encrypted with an Android Keystore key.
