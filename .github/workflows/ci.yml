@@ -40,13 +40,13 @@ jobs:
           set -euo pipefail
           sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Set up Gradle 8.13
+      - name: Set up Gradle 8.14.4
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.13'
+          gradle-version: '8.14.4'
 
       - name: Assemble and test
-        run: gradle assembleDebug testDebugUnitTest :baselineprofile:assembleDebug --no-daemon
+        run: gradle assembleDebug testDebugUnitTest --no-daemon
 
   static-analysis:
     name: Lint, detekt, and ktlint
@@ -73,10 +73,10 @@ jobs:
           set -euo pipefail
           sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Set up Gradle 8.13
+      - name: Set up Gradle 8.14.4
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.13'
+          gradle-version: '8.14.4'
 
       - name: Run static analysis
         run: gradle lintDebug detekt ktlintCheck --no-daemon
