@@ -3,10 +3,10 @@
 ## Current state
 
 - Repository: `/root/me/repo`, branch: `improvements`.
-- Current work: Phase 7d, Room-backed catalog storage and Paging migration.
-- Latest pushed commit: `6556060` (`Wire catalog and search through Room paging`).
-- Latest CI run: [44452849106](https://github.com/mejri02/LumoraphoneApp/actions/runs/44452849106), failed at Kotlin compilation because the new paging search helper used `Modifier.weight` outside a `ColumnScope`. The fix is in the working tree.
-- Latest debug APK run: [44452849314](https://github.com/mejri02/LumoraphoneApp/actions/runs/44452849314), failed at the same Kotlin compilation error.
+- Current work: Phase 7e, DataStore/kotlinx-serialization persistence migration.
+- Latest pushed commit: `50a05be` (`Fix paging search layout scope`).
+- Latest CI run: [44453782526](https://github.com/mejri02/LumoraphoneApp/actions/runs/44453782526), green.
+- Latest debug APK run: [44453782495](https://github.com/mejri02/LumoraphoneApp/actions/runs/44453782495), green; release contains `Lumora-debug.apk`.
 - Phase 2 localization was skipped at the user's request. Do not add the Arabic/French translations or language-selection work unless asked.
 - Never push to `main`. For Phase 7, each sub-step is its own reviewed commit/push/green CI cycle.
 
@@ -67,23 +67,39 @@
 - The player regression batch is implemented and compiled in CI: route synchronization and key-based live stepping, vertical-only brightness/volume gestures, tap/double-tap/long-press handling, indicator auto-hide, and fullscreen exit-to-portrait.
 - Existing test-source ktlint findings remain covered by the non-blocking static-analysis job and are not part of the normal build gate.
 
-## Current sub-step: Phase 7d
+## Completed sub-step: Phase 7d
 
-### Done locally, pending CI
+### Verification
 
 - Added Room catalog entities for items, FTS search, snapshot timestamps, indexed source/kind/group/normalized-name queries, category counts, and Paging 3 sources.
 - Added `RoomCatalogStorage` behind the existing `CatalogStorage` interface so current AppVM behavior remains unchanged while reads/writes move to Room.
 - Added the one-version TSV migration path: copy old TSV data to `catalog-fallback`, import it into Room, then remove the primary TSV files only after successful import.
 - Kept TSV fallback reads/writes when Room is empty or unavailable, and added Robolectric/in-memory Room tests for round trips, category counts, and FTS search.
 - Added the matching `androidx.room:room-paging:2.8.5` dependency required by Room’s Paging source generation.
+- CI run [44453782526](https://github.com/mejri02/LumoraphoneApp/actions/runs/44453782526) passed the Android build and JVM tests.
+
+### Status
+
+- Complete. Catalog category grids and global search use `CatalogPaging` when a valid Room snapshot is available. The existing AppVM list path remains the fallback for legacy storage, custom playlist filtering/renames, adult-lock filtering, and category text search.
+
+## Current sub-step: Phase 7e
+
+### Done
+
+- Added typed kotlinx-serialization models for sources, favorites, progress, viewed items, downloads, settings, recent searches, per-source lists, and playlist customization.
+- Replaced Store’s JSONObject/SharedPreferences reads and writes with a Preferences DataStore document while keeping the existing synchronous Store API stable for AppVM, services, TV Link, and backup code.
+- Added a verified one-time migration from the old `lumora` SharedPreferences file. Old keys are cleared only after a DataStore read-back equality check.
+- Preserved Vault ciphertext and the `undecryptable` password/MAC safeguard; backup JSON and encrypted backup handling remain unchanged.
+- Added a separate one-version fallback snapshot so the app can continue reading migrated data if the DataStore is empty or cannot open.
+- Added Robolectric/JVM migration fixtures and serialization round-trip tests.
 
 ### Half done
 
-- Catalog category grids and global search are being switched to `CatalogPaging` when a valid Room snapshot is available. The existing AppVM list path remains the fallback for legacy storage, custom playlist filtering/renames, adult-lock filtering, and category text search.
+- The implementation is complete locally, but the Android compiler and JVM test suite still require GitHub Actions verification. Local Android compilation is blocked by the host’s x86-64 AAPT2 binary.
 
 ### Next
 
-- Compile and test the Paging UI integration, add migration/fallback verification, then close 7d. Do not start 7e until 7d is complete.
+- Review the final diff, commit Phase 7e once, push only to `improvements`, wait for the build and debug APK workflows, then report the result. Start no further phase until this CI verification is green.
 
 ## Local verification limitation
 

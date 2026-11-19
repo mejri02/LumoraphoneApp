@@ -2,9 +2,29 @@ package com.lumora.player
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStoreFile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromString
+import kotlinx.serialization.json.encodeToString
 import org.json.JSONArray
 import org.json.JSONObject
+import timber.log.Timber
 
+@Serializable
 data class Source(
     val id: String,
     val name: String,
@@ -28,6 +48,7 @@ data class Source(
     }
 }
 
+@Serializable
 data class Item(
     val id: String,
     val name: String,
@@ -65,6 +86,7 @@ data class Item(
     }
 }
 
+@Serializable
 data class Progress(val item: Item, val pos: Long, val dur: Long, val ts: Long)
 
 data class Meta(
@@ -75,12 +97,29 @@ data class Meta(
 
 data class GroupRef(val kind: String, val name: String)
 
+@Serializable
 data class Viewed(val item: Item, val count: Int)
 
+@Serializable
 data class Download(val item: Item, val id: Long, val path: String, val total: Long = 0L, val done: Boolean = false)
 
 object Store {
+    private const val DATA_STORE_FILE = "lumora.preferences_pb"
+    private const val DOCUMENT_KEY_NAME = "store_document_v1"
+    private const val FALLBACK_KEY = "document_v1"
+
     private lateinit var sp: SharedPreferences
+    private lateinit var fallbackSp: SharedPreferences
+    private var dataStore: DataStore<Preferences>? = null
+    private var dataStoreHealthy = false
+    private var document = StoreDocument()
+    private val documentLock = Any()
+    private val writeMutex = Mutex()
+    private val writeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
 
     /**
      * Encrypted secrets that could not be decrypted (Keystore hiccup, restored device). They are kept
@@ -89,239 +128,305 @@ object Store {
     private val undecryptable = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     fun init(c: Context) {
-        if (::sp.isInitialized) return
-        sp = c.getSharedPreferences("lumora", Context.MODE_PRIVATE)
+        synchronized(documentLock) {
+            if (::sp.isInitialized) return
+            sp = c.getSharedPreferences("lumora", Context.MODE_PRIVATE)
+            fallbackSp = c.getSharedPreferences("lumora_legacy_fallback", Context.MODE_PRIVATE)
+            val legacy = runCatching { LegacyStoreMigration.read(sp) }.getOrDefault(StoreDocument())
+            val hasLegacy = LegacyStoreMigration.hasData(sp)
+            val fallback = readFallback()
+
+            try {
+                val store = PreferenceDataStoreFactory.create(
+                    produceFile = { c.preferencesDataStoreFile(DATA_STORE_FILE) }
+                )
+                dataStore = store
+                val stored = runBlocking { readStoredDocument(store) }
+                when {
+                    stored != null && !stored.isEmpty() -> {
+                        document = stored
+                        dataStoreHealthy = true
+                        if (hasLegacy && stored == legacy) {
+                            saveFallback(stored)
+                            sp.edit().clear().commit()
+                        }
+                    }
+
+                    hasLegacy -> migrateLegacy(legacy, store)
+
+                    fallback != null -> {
+                        document = fallback
+                        dataStoreHealthy = true
+                        if (stored == null) persistNow()
+                    }
+
+                    else -> {
+                        document = stored ?: StoreDocument()
+                        dataStoreHealthy = true
+                        if (stored == null) persistNow()
+                    }
+                }
+            } catch (error: Exception) {
+                // A broken DataStore must not strand an existing account. The fallback snapshot is
+                // kept in a separate SharedPreferences file for one version of safety.
+                dataStoreHealthy = false
+                document = fallback ?: legacy
+                Timber.w(error, "Lumora DataStore unavailable; using migration fallback")
+            }
+        }
+    }
+
+    private suspend fun readStoredDocument(store: DataStore<Preferences>): StoreDocument? {
+        val raw = store.data.first()[stringPreferencesKey(DOCUMENT_KEY_NAME)] ?: return null
+        return json.decodeFromString<StoreDocument>(raw)
+    }
+
+    private fun readFallback(): StoreDocument? =
+        if (::fallbackSp.isInitialized) {
+            fallbackSp.getString(FALLBACK_KEY, null)?.let { raw ->
+                runCatching { json.decodeFromString<StoreDocument>(raw) }.getOrNull()
+            }
+        } else {
+            null
+        }
+
+    private fun migrateLegacy(legacy: StoreDocument, store: DataStore<Preferences>) {
+        document = legacy
+        dataStoreHealthy = true
+        val verified = runBlocking {
+            writeMutex.withLock {
+                val written = writeDataStore(legacy)
+                written && readStoredDocument(store) == legacy
+            }
+        }
+        if (verified) {
+            saveFallback(legacy)
+            // Only remove old keys after a read-back equality check. The separate fallback copy is
+            // retained so the next version can recover if the new file later becomes unreadable.
+            sp.edit().clear().commit()
+        } else {
+            dataStoreHealthy = false
+            saveFallback(legacy)
+        }
+    }
+
+    private suspend fun writeDataStore(snapshot: StoreDocument): Boolean {
+        val store = dataStore ?: return false
+        return try {
+            store.edit { preferences ->
+                preferences[stringPreferencesKey(DOCUMENT_KEY_NAME)] = json.encodeToString(snapshot)
+            }
+            true
+        } catch (error: Exception) {
+            dataStoreHealthy = false
+            Timber.w(error, "Lumora DataStore write failed")
+            false
+        }
+    }
+
+    private fun saveFallback(snapshot: StoreDocument) {
+        if (!::fallbackSp.isInitialized) return
+        fallbackSp.edit().putString(FALLBACK_KEY, json.encodeToString(snapshot)).commit()
+    }
+
+    private fun snapshot(): StoreDocument = synchronized(documentLock) { document }
+
+    private fun update(transform: (StoreDocument) -> StoreDocument) {
+        synchronized(documentLock) {
+            document = transform(document)
+        }
+    }
+
+    private fun persistNow() {
+        val snapshot = snapshot()
+        runBlocking {
+            writeMutex.withLock {
+                writeDataStore(snapshot)
+                saveFallback(snapshot)
+            }
+        }
+    }
+
+    private fun persistAsync() {
+        writeScope.launch {
+            val snapshot = snapshot()
+            writeMutex.withLock {
+                writeDataStore(snapshot)
+                saveFallback(snapshot)
+            }
+        }
     }
 
     fun sources(): MutableList<Source> {
         val out = mutableListOf<Source>()
-        try {
-            val a = JSONArray(sp.getString("sources", "[]"))
-            // One damaged entry must not make every other account disappear.
-            for (i in 0 until a.length()) try {
-                val o = a.getJSONObject(i)
-                val id = o.optString("id")
-                for (f in listOf("pass", "mac")) {
-                    val raw = o.optString(f)
-                    val plain = Vault.decryptOrNull(raw)
-                    if (plain == null) undecryptable["$id|$f"] = raw else undecryptable.remove("$id|$f")
-                    o.put(f, plain ?: "")
-                }
-                out.add(Source.from(o))
-            } catch (_: Exception) {
-            }
-        } catch (_: Exception) {
+        snapshot().sources.forEach { stored ->
+            val pass = Vault.decryptOrNull(stored.pass)
+            val mac = Vault.decryptOrNull(stored.mac)
+            if (pass == null) undecryptable["${stored.id}|pass"] = stored.pass
+            else undecryptable.remove("${stored.id}|pass")
+            if (mac == null) undecryptable["${stored.id}|mac"] = stored.mac
+            else undecryptable.remove("${stored.id}|mac")
+            out += stored.toSource().copy(pass = pass ?: "", mac = mac ?: "")
         }
         return out
     }
 
     fun saveSources(l: List<Source>) {
-        val a = JSONArray()
-        l.forEach {
-            // An empty value that came from a failed decryption keeps its stored (still encrypted) form.
+        val stored = l.map {
             val pass = if (it.pass.isEmpty()) undecryptable["${it.id}|pass"] ?: "" else Vault.encrypt(it.pass)
             val mac = if (it.mac.isEmpty()) undecryptable["${it.id}|mac"] ?: "" else Vault.encrypt(it.mac)
-            a.put(it.toJson().put("pass", pass).put("mac", mac))
+            StoredSource.from(it, pass, mac)
         }
-        // putStringNow: a crash right after adding an account must not lose it.
-        sp.edit().putString("sources", a.toString()).commit()
+        update { it.copy(sources = stored) }
+        // The old implementation used commit here because adding an account must survive an
+        // immediate process death. Keep that guarantee for the DataStore-backed implementation.
+        persistNow()
     }
 
-    fun favs(): MutableList<Item> {
-        val out = mutableListOf<Item>()
-        try {
-            val a = JSONArray(sp.getString("favs", "[]"))
-            for (i in 0 until a.length()) try {
-                out.add(Item.from(a.getJSONObject(i)))
-            } catch (_: Exception) {
-                // Keep valid favorites even if one saved entry is damaged.
-            }
-        } catch (_: Exception) {
-        }
-        return out
-    }
+    fun favs(): MutableList<Item> = snapshot().favorites.toMutableList()
 
     fun saveFavs(l: List<Item>) {
-        val a = JSONArray()
-        l.forEach { a.put(it.toJson()) }
-        sp.edit().putString("favs", a.toString()).apply()
+        update { it.copy(favorites = l.toList()) }
+        persistAsync()
     }
-
-    private fun arr(k: String): JSONArray = try { JSONArray(sp.getString(k, "[]")) } catch (_: Exception) { JSONArray() }
-
-    private fun sourceKey(base: String, srcId: String) = "${base}_source_${srcId}"
 
     fun favsFor(srcId: String): MutableList<Item> {
         if (srcId.isBlank()) return mutableListOf()
-        val key = sourceKey("favs", srcId)
-        if (sp.contains(key)) {
-            val out = mutableListOf<Item>()
-            val a = arr(key)
-            for (i in 0 until a.length()) try {
-                out.add(Item.from(a.getJSONObject(i)))
-            } catch (_: Exception) {}
-            return out
+        val stored = snapshot()
+        return if (stored.favoritesBySource.containsKey(srcId)) {
+            stored.favoritesBySource[srcId].orEmpty().toMutableList()
+        } else {
+            stored.favorites.filter { it.srcId == srcId }.toMutableList()
         }
-        return favs().filter { it.srcId == srcId && srcId.isNotBlank() }.toMutableList()
     }
 
     fun saveFavsFor(srcId: String, l: List<Item>) {
-        val a = JSONArray()
-        l.forEach { a.put(it.toJson()) }
-        sp.edit().putString(sourceKey("favs", srcId), a.toString()).apply()
+        if (srcId.isBlank()) return
+        update { it.copy(favoritesBySource = it.favoritesBySource + (srcId to l.toList())) }
+        persistAsync()
     }
 
     fun progressFor(srcId: String): MutableList<Progress> {
         if (srcId.isBlank()) return mutableListOf()
-        val key = sourceKey("progress", srcId)
-        if (sp.contains(key)) {
-            val out = mutableListOf<Progress>()
-            val a = arr(key)
-            for (i in 0 until a.length()) try {
-                val o = a.getJSONObject(i)
-                val item = Item.from(o.getJSONObject("item"))
-                out.add(Progress(item, o.optLong("pos"), o.optLong("dur"), o.optLong("ts")))
-            } catch (_: Exception) {}
-            return out
+        val stored = snapshot()
+        return if (stored.progressBySource.containsKey(srcId)) {
+            stored.progressBySource[srcId].orEmpty().toMutableList()
+        } else {
+            stored.progress.filter { it.item.srcId == srcId }.toMutableList()
         }
-        return progress().filter { it.item.srcId == srcId && srcId.isNotBlank() }.toMutableList()
     }
 
     fun saveProgressFor(srcId: String, l: List<Progress>) {
-        val a = JSONArray()
-        l.forEach {
-            a.put(JSONObject().put("item", it.item.toJson())
-                .put("pos", it.pos).put("dur", it.dur).put("ts", it.ts))
-        }
-        sp.edit().putString(sourceKey("progress", srcId), a.toString()).apply()
+        if (srcId.isBlank()) return
+        update { it.copy(progressBySource = it.progressBySource + (srcId to l.toList())) }
+        persistAsync()
     }
 
     fun viewsFor(srcId: String): MutableList<Viewed> {
         if (srcId.isBlank()) return mutableListOf()
-        val key = sourceKey("views", srcId)
-        if (sp.contains(key)) {
-            val out = mutableListOf<Viewed>()
-            val a = arr(key)
-            for (i in 0 until a.length()) try {
-                val o = a.getJSONObject(i)
-                out.add(Viewed(Item.from(o.getJSONObject("item")), o.optInt("count")))
-            } catch (_: Exception) {}
-            return out
+        val stored = snapshot()
+        return if (stored.viewsBySource.containsKey(srcId)) {
+            stored.viewsBySource[srcId].orEmpty().toMutableList()
+        } else {
+            stored.views.filter { it.item.srcId == srcId }.toMutableList()
         }
-        return views().filter { it.item.srcId == srcId && srcId.isNotBlank() }.toMutableList()
     }
 
     fun saveViewsFor(srcId: String, l: List<Viewed>) {
-        val a = JSONArray()
-        l.forEach {
-            a.put(JSONObject().put("item", it.item.toJson()).put("count", it.count))
-        }
-        sp.edit().putString(sourceKey("views", srcId), a.toString()).apply()
+        if (srcId.isBlank()) return
+        update { it.copy(viewsBySource = it.viewsBySource + (srcId to l.toList())) }
+        persistAsync()
     }
 
-    /**
-     * Copies the old global lists into the per-source keys once. Safe to call on every start:
-     * after the keys exist it returns immediately. Removes hidden writes from the getters.
-     */
+    /** Copies old global lists into per-source lists once, without changing getter semantics. */
     fun migrate(srcId: String) {
-        if (srcId.isBlank() || !::sp.isInitialized) return
-        if (!sp.contains(sourceKey("favs", srcId))) saveFavsFor(srcId, favs().filter { it.srcId == srcId })
-        if (!sp.contains(sourceKey("progress", srcId))) saveProgressFor(srcId, progress().filter { it.item.srcId == srcId })
-        if (!sp.contains(sourceKey("views", srcId))) saveViewsFor(srcId, views().filter { it.item.srcId == srcId })
+        if (srcId.isBlank() || !ready()) return
+        val stored = snapshot()
+        var changed = false
+        val favorites = if (stored.favoritesBySource.containsKey(srcId)) {
+            stored.favoritesBySource
+        } else {
+            changed = true
+            stored.favoritesBySource + (srcId to stored.favorites.filter { it.srcId == srcId })
+        }
+        val progress = if (stored.progressBySource.containsKey(srcId)) {
+            stored.progressBySource
+        } else {
+            changed = true
+            stored.progressBySource + (srcId to stored.progress.filter { it.item.srcId == srcId })
+        }
+        val views = if (stored.viewsBySource.containsKey(srcId)) {
+            stored.viewsBySource
+        } else {
+            changed = true
+            stored.viewsBySource + (srcId to stored.views.filter { it.item.srcId == srcId })
+        }
+        if (changed) {
+            update { it.copy(favoritesBySource = favorites, progressBySource = progress, viewsBySource = views) }
+            persistAsync()
+        }
     }
 
     /** True once [init] has run; used to fail gracefully instead of crashing. */
     fun ready(): Boolean = ::sp.isInitialized
 
-    /**
-     * Removes every per-source list (favorites, progress, views) for a deleted source, and also
-     * strips its entries from the legacy global lists so they cannot be migrated back later.
-     */
+    /** Removes every per-source list and strips the source from legacy global lists. */
     fun removeSourceData(srcId: String) {
-        sp.edit()
-            .remove(sourceKey("favs", srcId))
-            .remove(sourceKey("progress", srcId))
-            .remove(sourceKey("views", srcId))
-            .apply()
-        saveFavs(favs().filterNot { it.srcId == srcId })
-        saveProgress(progress().filterNot { it.item.srcId == srcId })
-        saveViews(views().filterNot { it.item.srcId == srcId })
+        if (srcId.isBlank()) return
+        undecryptable.remove("${srcId}|pass")
+        undecryptable.remove("${srcId}|mac")
+        update {
+            it.copy(
+                favorites = it.favorites.filterNot { item -> item.srcId == srcId },
+                favoritesBySource = it.favoritesBySource - srcId,
+                progress = it.progress.filterNot { progress -> progress.item.srcId == srcId },
+                progressBySource = it.progressBySource - srcId,
+                views = it.views.filterNot { viewed -> viewed.item.srcId == srcId },
+                viewsBySource = it.viewsBySource - srcId
+            )
+        }
+        persistAsync()
     }
 
-    fun progress(): MutableList<Progress> {
-        val out = mutableListOf<Progress>()
-        val a = arr("progress")
-        for (i in 0 until a.length()) {
-            try {
-                val o = a.getJSONObject(i)
-                out.add(Progress(Item.from(o.getJSONObject("item")), o.optLong("pos"), o.optLong("dur"), o.optLong("ts")))
-            } catch (_: Exception) {
-            }
-        }
-        return out
-    }
+    fun progress(): MutableList<Progress> = snapshot().progress.toMutableList()
 
     fun saveProgress(l: List<Progress>) {
-        val a = JSONArray()
-        l.forEach { a.put(JSONObject().put("item", it.item.toJson()).put("pos", it.pos).put("dur", it.dur).put("ts", it.ts)) }
-        sp.edit().putString("progress", a.toString()).apply()
+        update { it.copy(progress = l.toList()) }
+        persistAsync()
     }
 
-    fun views(): MutableList<Viewed> {
-        val out = mutableListOf<Viewed>()
-        val a = arr("views")
-        for (i in 0 until a.length()) {
-            try {
-                val o = a.getJSONObject(i)
-                out.add(Viewed(Item.from(o.getJSONObject("item")), o.optInt("count")))
-            } catch (_: Exception) {
-            }
-        }
-        return out
-    }
+    fun views(): MutableList<Viewed> = snapshot().views.toMutableList()
 
     fun saveViews(l: List<Viewed>) {
-        val a = JSONArray()
-        l.forEach { a.put(JSONObject().put("item", it.item.toJson()).put("count", it.count)) }
-        sp.edit().putString("views", a.toString()).apply()
+        update { it.copy(views = l.toList()) }
+        persistAsync()
     }
 
-    fun downloads(): MutableList<Download> {
-        val out = mutableListOf<Download>()
-        val a = arr("downloads")
-        for (i in 0 until a.length()) {
-            try {
-                val o = a.getJSONObject(i)
-                out.add(Download(Item.from(o.getJSONObject("item")), o.optLong("id"), o.optString("path"), o.optLong("total"), o.optBoolean("done")))
-            } catch (_: Exception) {
-            }
-        }
-        return out
-    }
+    fun downloads(): MutableList<Download> = snapshot().downloads.toMutableList()
 
     fun saveDownloads(l: List<Download>) {
-        val a = JSONArray()
-        l.forEach { a.put(JSONObject().put("item", it.item.toJson()).put("id", it.id).put("path", it.path).put("total", it.total).put("done", it.done)) }
-        sp.edit().putString("downloads", a.toString()).apply()
+        update { it.copy(downloads = l.toList()) }
+        persistAsync()
     }
 
-    fun getBool(k: String, d: Boolean): Boolean =
-        if (::sp.isInitialized) sp.getBoolean(k, d) else d
+    fun getBool(k: String, d: Boolean): Boolean = snapshot().booleans[k] ?: d
 
     fun putBool(k: String, v: Boolean) {
-        if (::sp.isInitialized) sp.edit().putBoolean(k, v).apply()
+        update { it.copy(booleans = it.booleans + (k to v), strings = it.strings - k) }
+        persistAsync()
     }
 
-    fun getString(k: String, d: String = ""): String =
-        if (::sp.isInitialized) sp.getString(k, d) ?: d else d
+    fun getString(k: String, d: String = ""): String = snapshot().strings[k] ?: d
 
     fun putString(k: String, v: String) {
-        if (::sp.isInitialized) sp.edit().putString(k, v).apply()
+        update { it.copy(strings = it.strings + (k to v), booleans = it.booleans - k) }
+        persistAsync()
     }
 
     /** Synchronous write, so the value is on disk when this returns (used for pairing data). */
     fun putStringNow(k: String, v: String) {
-        if (::sp.isInitialized) sp.edit().putString(k, v).commit()
+        update { it.copy(strings = it.strings + (k to v), booleans = it.booleans - k) }
+        persistNow()
     }
 
     private fun stableKey(value: String): String = java.security.MessageDigest.getInstance("SHA-256")
@@ -331,41 +436,27 @@ object Store {
     private fun playlistKey(base: String, srcId: String, kind: String): String =
         "${base}_${stableKey("$srcId|$kind")}"
 
-    /**
-     * Export playlist-editor preferences without exposing the hashed source/item identifiers.
-     * The keys are retained verbatim so they can be restored without needing the playlist loaded.
-     */
+    /** Export playlist-editor preferences without exposing hashed source/item identifiers. */
     fun exportPlaylistCustomization(): JSONObject {
         val hidden = JSONObject()
         val renamed = JSONObject()
-        if (::sp.isInitialized) {
-            for ((key, value) in sp.all) {
-                if (key.startsWith("hiddenGroups_") && value is String) {
-                    hidden.put(key, value)
-                } else if (key.startsWith("playlistName_") && value is String && value.isNotBlank()) {
-                    renamed.put(key, value)
-                }
+        snapshot().strings.forEach { (key, value) ->
+            if (key.startsWith("hiddenGroups_") && value.isNotBlank()) {
+                hidden.put(key, value)
+            } else if (key.startsWith("playlistName_") && value.isNotBlank()) {
+                renamed.put(key, value)
             }
         }
-        return JSONObject()
-            .put("hiddenGroups", hidden)
-            .put("renamedItems", renamed)
+        return JSONObject().put("hiddenGroups", hidden).put("renamedItems", renamed)
     }
 
-    /**
-     * Replace playlist-editor preferences from a backup. Older backups without this section
-     * deliberately leave the current customization untouched.
-     */
+    /** Replaces playlist-editor preferences from a backup. */
     fun restorePlaylistCustomization(data: JSONObject) {
-        if (!::sp.isInitialized) return
+        if (!ready()) return
         val hidden = data.optJSONObject("hiddenGroups") ?: JSONObject()
         val renamed = data.optJSONObject("renamedItems") ?: JSONObject()
-        val editor = sp.edit()
-        for (key in sp.all.keys) {
-            if (key.startsWith("hiddenGroups_") || key.startsWith("playlistName_")) {
-                editor.remove(key)
-            }
-        }
+        val current = snapshot().strings.toMutableMap()
+        current.keys.removeAll { it.startsWith("hiddenGroups_") || it.startsWith("playlistName_") }
         val validHidden = Regex("^hiddenGroups_[a-f0-9]{24}$")
         val validRename = Regex("^playlistName_[a-f0-9]{24}$")
         for (key in hidden.keys()) {
@@ -378,17 +469,17 @@ object Store {
                     val group = groups.optString(i)
                     if (group.isNotBlank()) clean.put(group)
                 }
-                editor.putString(key, clean.toString())
+                current[key] = clean.toString()
             } catch (_: Exception) {
                 // Ignore a malformed customization entry without rejecting the whole backup.
             }
         }
         for (key in renamed.keys()) {
             if (!validRename.matches(key)) continue
-            val name = renamed.optString(key, "").trim()
-            if (name.isNotBlank()) editor.putString(key, name)
+            renamed.optString(key, "").trim().takeIf(String::isNotBlank)?.let { current[key] = it }
         }
-        editor.apply()
+        update { it.copy(strings = current) }
+        persistAsync()
     }
 
     fun hiddenGroups(srcId: String, kind: String): Set<String> {
@@ -411,14 +502,11 @@ object Store {
     fun renamedItem(item: Item): String? =
         getString("playlistName_${stableKey(item.key)}").takeIf { it.isNotBlank() }
 
-    /**
-     * Read rename preferences once for a catalog pass. Most users have no renamed entries, so
-     * the normal path avoids hashing every item and issuing one SharedPreferences lookup per row.
-     */
+    /** Reads rename preferences once for a catalog pass. */
     fun renamedItems(items: List<Item>): Map<String, String> {
-        val saved = sp.all.asSequence()
-            .filter { (key, value) -> key.startsWith("playlistName_") && value is String && value.isNotBlank() }
-            .associate { (key, value) -> key.removePrefix("playlistName_") to (value as String) }
+        val saved = snapshot().strings.asSequence()
+            .filter { (key, value) -> key.startsWith("playlistName_") && value.isNotBlank() }
+            .associate { (key, value) -> key.removePrefix("playlistName_") to value }
         if (saved.isEmpty()) return emptyMap()
         return items.mapNotNull { item ->
             saved[stableKey(item.key)]?.let { item.key to it }
