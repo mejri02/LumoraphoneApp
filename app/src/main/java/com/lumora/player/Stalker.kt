@@ -2,6 +2,7 @@ package com.lumora.player
 
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import java.net.URLEncoder
 
@@ -72,7 +73,11 @@ object Stalker {
     private suspend fun <T> session(s: Source, block: suspend (String) -> T): T {
         login(s)
         val token = tokens[tokenKey(s)] ?: throw IOException("Stalker session expired")
-        return try { block(token) } catch (e: Exception) {
+        return try {
+            block(token)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             tokens.remove(tokenKey(s))
             throw e
         }
@@ -134,9 +139,13 @@ object Stalker {
         if (kind == "live") {
             // Stalker portals are inconsistent: channel genre IDs may be exposed under
             // different keys, and some omit them from get_all_channels entirely.
-            val genreResponse = runCatching {
+            val genreResponse = try {
                 call(s, mapOf("type" to "itv", "action" to "get_genres"), token)
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             val genres = genreResponse?.let { rows(it) }.orEmpty()
             val names = LinkedHashMap<String, String>()
             genres.forEach { genre ->
@@ -147,9 +156,14 @@ object Stalker {
 
             val channelsByKey = LinkedHashMap<String, JSONObject>()
             val assignedGenres = HashMap<String, String>()
-            val allResponse = runCatching {
+            val allResponse = try {
                 call(s, mapOf("type" to "itv", "action" to "get_all_channels"), token)
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            var listingSucceeded = allResponse != null
             allResponse?.let { response ->
                 rows(response).forEach { channel ->
                     channelsByKey[channelKey(channel)] = channel
@@ -170,14 +184,19 @@ object Stalker {
                 var page = 1
                 var pageLimit = 1
                 while (page <= pageLimit && page <= 400) {
-                    val response = runCatching {
+                    val response = try {
                         call(s, mapOf(
                             "type" to "itv",
                             "action" to "get_ordered_list",
                             "genre" to id,
                             "p" to page.toString()
                         ), token)
-                    }.getOrNull() ?: break
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        break
+                    }
+                    listingSucceeded = true
                     val pageRows = rows(response)
                     if (page == 1) {
                         val total = response.optInt("total_items", 0)
@@ -223,6 +242,10 @@ object Stalker {
                 }
             }
 
+            if (!listingSucceeded) {
+                throw IOException("Could not load Stalker channels. Check the portal URL and MAC address.")
+            }
+
             channelsByKey.map { (key, channel) ->
                 val category = resolvedGenre(channel)
                     .takeIf { it.isNotBlank() }
@@ -240,7 +263,13 @@ object Stalker {
             }
         } else {
             val type = if (kind == "vod") "vod" else "series"
-            val cats = runCatching { rows(call(s, mapOf("type" to type, "action" to "get_categories"), token)) }.getOrDefault(emptyList())
+            val cats = try {
+                rows(call(s, mapOf("type" to type, "action" to "get_categories"), token))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
             val names = cats.associate { genreId(it) to genreTitle(it) }
             val out = ArrayList<Item>()
             var page = 1
