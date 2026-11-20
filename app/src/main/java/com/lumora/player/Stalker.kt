@@ -146,7 +146,18 @@ object Stalker {
             } catch (_: Exception) {
                 null
             }
-            val genres = genreResponse?.let { rows(it) }.orEmpty()
+            var genres = genreResponse?.let { rows(it) }.orEmpty()
+            if (genres.isEmpty()) {
+                // A few Stalker clones expose live groups through get_categories instead.
+                val fallbackGenres = try {
+                    call(s, mapOf("type" to "itv", "action" to "get_categories"), token)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                genres = fallbackGenres?.let { rows(it) }.orEmpty()
+            }
             val names = LinkedHashMap<String, String>()
             genres.forEach { genre ->
                 val id = genreId(genre)
