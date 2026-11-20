@@ -86,6 +86,7 @@ jobs:
 
       - name: Upload KtLint baseline (manual only)
         if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true # GitHub artifact quota may be exhausted; lint/build checks still run.
         uses: actions/upload-artifact@v4
         with:
           name: ktlint-baseline
