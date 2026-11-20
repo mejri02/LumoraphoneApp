@@ -168,7 +168,7 @@ class DownloadsRepository @Inject constructor(
                 return
             }
             try {
-                downloadOnce(download, url, file, key)
+                downloadOnce(download, url, file, key, wifiOnly)
                 return
             } catch (e: CancellationException) {
                 throw e
@@ -199,7 +199,7 @@ class DownloadsRepository @Inject constructor(
         return !message.contains("No space left", ignoreCase = true)
     }
 
-    private suspend fun downloadOnce(download: Download, url: String, file: File, key: String) {
+    private suspend fun downloadOnce(download: Download, url: String, file: File, key: String, wifiOnly: Boolean) {
         val have = if (file.exists()) file.length() else 0L
         publish(key, progressInfo(have, download.total).copy(status = "Connecting…"))
         val target = splitStreamHeaders(url)
@@ -237,6 +237,15 @@ class DownloadsRepository @Inject constructor(
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         coroutineContext.ensureActive()
+                        if (wifiOnly && !isOnWifi()) {
+                            paused.add(key)
+                            publish(
+                                key,
+                                DlInfo("Waiting for Wi-Fi · tap to resume", 0, done, total, false, false, true)
+                            )
+                            call.cancel()
+                            throw CancellationException("Wi-Fi connection lost")
+                        }
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
