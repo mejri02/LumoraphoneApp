@@ -37,6 +37,9 @@ object M3u {
             )
             pending = null
             val cleanUrl = url.trim()
+            val entryGroup = groupName(p.group.ifBlank { pendingGroup })
+            // #EXTGRP is consumed by this entry even if its URL later proves invalid.
+            pendingGroup = ""
             // Some playlists append player headers as "url|User-Agent=..."; they are split off here and reapplied at playback.
             val streamUrl = if (HEADER_SUFFIX.containsMatchIn(cleanUrl)) cleanUrl.substringBefore('|') else cleanUrl
             if (streamUrl.isBlank() || !MediaUrlValidator.isStreamUrl(streamUrl)) return
@@ -52,10 +55,8 @@ object M3u {
                 url = playUrl,
                 kind = kind,
                 ext = extensionOf(streamUrl),
-                group = groupName(p.group.ifBlank { pendingGroup })
+                group = entryGroup
             )
-            // #EXTGRP applies to the next media entry only; do not leak it to later channels.
-            pendingGroup = ""
             when (kind) {
                 "live" -> live.add(item)
                 "series" -> series.add(item)
