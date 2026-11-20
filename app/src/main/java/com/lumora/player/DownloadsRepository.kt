@@ -94,19 +94,27 @@ class DownloadsRepository @Inject constructor(
     fun start(download: Download, source: Source, scope: CoroutineScope, wifiOnly: Boolean) {
         val key = download.item.key
         paused.remove(key)
-        jobs[key]?.cancel()
+        // Cancel both the HTTP call and coroutine before replacing a download with the same key.
+        calls.remove(key)?.cancel()
+        jobs.remove(key)?.cancel()
         val file = File(download.path)
-        jobs[key] = scope.launch(Dispatchers.IO) {
-            val url = try {
-                if (source.type == "stalker") Stalker.resolve(source, download.item)
-                else Xtream.resolve(source, download.item)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                publish(key, DlInfo("Failed (${e.message ?: "error"}) · tap to retry", 0, 0L, download.total, false, true))
-                return@launch
+        val job = scope.launch(Dispatchers.IO) {
+            try {
+                val url = try {
+                    if (source.type == "stalker") Stalker.resolve(source, download.item)
+                    else Xtream.resolve(source, download.item)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    publish(key, DlInfo("Failed (${e.message ?: "error"}) · tap to retry", 0, 0L, download.total, false, true))
+                    return@launch
+                }
+                runDownload(download, url, file, wifiOnly)
+            } finally {
+                // An older job must never remove the newer job registered for this same item.
+                jobs.remove(key, coroutineContext[Job])
             }
-            runDownload(download, url, file, wifiOnly)
         }
+        jobs[key] = job
     }
 
     fun pause(download: Download) {
@@ -155,7 +163,6 @@ class DownloadsRepository @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                calls.remove(key)
                 if (paused.contains(key)) return
                 attempt++
                 val size = if (file.exists()) file.length() else 0L
@@ -191,8 +198,9 @@ class DownloadsRepository @Inject constructor(
             if (have > 0L) header("Range", "bytes=$have-")
         }.build()
         val call = Net.client.newCall(request)
-        calls[key] = call
-        call.execute().use { response ->
+        calls.put(key, call)?.cancel()
+        try {
+            call.execute().use { response ->
             if (response.code == 416 && have > 0L) {
                 val range = response.header("Content-Range").orEmpty()
                 val match = Regex("""bytes \*/(\d+)""").find(range)
@@ -233,6 +241,10 @@ class DownloadsRepository @Inject constructor(
             }
             if (total > 0L && done < total) throw IOException("Connection lost")
             finish(download, done)
+            }
+        } finally {
+            // Do not remove a replacement call if this request was cancelled and restarted.
+            calls.remove(key, call)
         }
     }
 
@@ -249,8 +261,6 @@ class DownloadsRepository @Inject constructor(
 
     private fun finish(download: Download, size: Long) {
         val key = download.item.key
-        calls.remove(key)
-        jobs.remove(key)
         paused.remove(key)
         val next = _downloads.value.map { item ->
             if (item.item.key == key) item.copy(total = size, done = true) else item
