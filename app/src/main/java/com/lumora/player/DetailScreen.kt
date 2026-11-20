@@ -109,14 +109,18 @@ fun DetailScreen(
                     )
                 } else {
                     if (req != null) {
-                        // Keep the scrolling detail list in the space below the fixed player.
-                        // Padding the LazyColumn alone lets its rows scroll behind the player/status bar.
+                        // Give the detail list only the area below the fixed live player.
+                        // A bounded height (rather than top padding on a full-screen LazyColumn)
+                        // prevents scrolled rows from ever drawing underneath the player.
                         DetailContent(
                             vm,
                             item,
                             0.dp,
                             playing = true,
-                            modifier = Modifier.fillMaxSize().padding(top = statusTop + playerH)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height((maxHeight - statusTop - playerH).coerceAtLeast(0.dp))
+                                .align(Alignment.BottomCenter)
                         )
                     } else {
                         DetailContent(vm, item, 0.dp, playing = false)
