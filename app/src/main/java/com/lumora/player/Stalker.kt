@@ -306,7 +306,7 @@ object Stalker {
                     out.putIfAbsent(id, Item(id, title, categoryName.ifBlank { "Uncategorized" },
                         logo(s, field(c, "screenshot_uri", "logo", "logo_url")),
                         if (kind == "vod") "vod" else "series", srcId = s.id,
-                        rating = field(c, "rating_imdb", "rating").toDoubleOrNull() ?: 0.0,
+                        rating = normalizedRating(field(c, "rating_imdb", "rating").toDoubleOrNull() ?: 0.0),
                         plot = field(c, "description", "plot"), cmd = field(c, "cmd", "url")))
                 }
                 // Some portals ignore the page argument. Stop if a page adds no new entries.
