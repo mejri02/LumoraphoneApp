@@ -36,6 +36,8 @@ class PinTest {
         assertFalse(Pin.isValidStored("12"))
         assertFalse(Pin.isValidStored("pin1:zz:zz"))
         assertFalse(Pin.isValidStored("pin1:abcd"))
+        assertFalse(Pin.isValidStored("pin1:abcd:".padEnd(72, '0')))
+        assertFalse(Pin.isValidStored("pin1:${"00".repeat(16)}:${"00".repeat(31)}"))
     }
 
     @Test fun lockoutGrowsAfterFiveFailures() {
