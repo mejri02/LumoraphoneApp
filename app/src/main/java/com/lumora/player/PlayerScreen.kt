@@ -121,7 +121,21 @@ fun PlayerPane(
                 val ext = if (name.substringAfterLast('.', "").equals("vtt", true)) "vtt" else "srt"
                 val file = File(ctx.cacheDir, "subtitle_${System.currentTimeMillis()}.$ext")
                 val input = ctx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("cannot open the file")
-                input.use { inp -> file.outputStream().use { inp.copyTo(it) } }
+                input.use { inp ->
+                    file.outputStream().use { out ->
+                        val buffer = ByteArray(16 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val read = inp.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total > 32L * 1024L * 1024L) {
+                                throw java.io.IOException("Subtitle file is larger than 32 MB")
+                            }
+                            out.write(buffer, 0, read)
+                        }
+                    }
+                }
                 subtitleFile = file
                 subtitleOffset = 0
                 val error = applySubtitleFile(exo, req.url, file, 0)
@@ -772,6 +786,9 @@ private fun audioLabel(f: androidx.media3.common.Format, n: Int): String {
 
 private fun applySubtitleFile(player: androidx.media3.exoplayer.ExoPlayer, videoUrl: String, original: File, offsetMs: Int): String? {
     return try {
+        if (original.length() > 32L * 1024L * 1024L) {
+            throw java.io.IOException("Subtitle file is larger than 32 MB")
+        }
         val raw = decodeSubtitle(original.readBytes())
         val shifted = shiftSubtitleTimestamps(raw, offsetMs)
         // Trust the file content as well as the extension: some pickers report a generic name.
