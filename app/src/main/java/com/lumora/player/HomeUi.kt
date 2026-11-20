@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import coil3.compose.AsyncImage
+import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
@@ -76,16 +77,16 @@ fun HomeTab(
 
 private data class HomeData(
     val cw: List<Progress>,
-    val live: List<Item>,
-    val vod: List<Item>,
-    val ser: List<Item>,
+    val live: ImmutableList<Item>,
+    val vod: ImmutableList<Item>,
+    val ser: ImmutableList<Item>,
     val channels: List<Item>,
     val movies: List<Item>,
     val shows: List<Item>
 )
 
 @Composable
-private fun homeHighlights(list: List<Item>, unlocked: Boolean, pin: String): List<Item> {
+private fun homeHighlights(list: ImmutableList<Item>, unlocked: Boolean, pin: String): List<Item> {
     val highlights by produceState(emptyList<Item>(), list, unlocked, pin) {
         value = withContext(Dispatchers.Default) {
             list.asSequence()
@@ -203,7 +204,7 @@ private fun HomeClassic(vm: AppVM, onSeeAll: () -> Unit, onAddSource: () -> Unit
 
 data class GroupInfo(val name: String, val count: Int, val logo: String)
 
-fun buildGroups(all: List<Item>, sort: String): List<GroupInfo> {
+fun buildGroups(all: ImmutableList<Item>, sort: String): List<GroupInfo> {
     val counts = LinkedHashMap<String, Int>()
     val logos = HashMap<String, String>()
     for (it in all) {
