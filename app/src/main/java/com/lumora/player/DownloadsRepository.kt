@@ -265,8 +265,10 @@ class DownloadsRepository @Inject constructor(
 
     private fun publish(key: String, value: DlInfo) {
         if (paused.contains(key) && !value.paused) return
-        if (_downloads.value.any { it.item.key == key }) {
-            _info.update { current -> current + (key to value) }
+        synchronized(stateLock) {
+            if (_downloads.value.any { it.item.key == key }) {
+                _info.update { current -> current + (key to value) }
+            }
         }
     }
 
