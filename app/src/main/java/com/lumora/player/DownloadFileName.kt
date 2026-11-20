@@ -28,3 +28,14 @@ internal fun downloadFileName(item: Item): String {
 
     return "${title}_${kind}_${id}_$sourceHash.$extension"
 }
+
+
+/** Safe, stable filename for a source's imported local playlist. */
+internal fun playlistFileName(sourceId: String): String {
+    val safeId = sourceId.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,128}")) }
+        ?: MessageDigest.getInstance("SHA-256")
+            .digest(sourceId.toByteArray(Charsets.UTF_8))
+            .take(12)
+            .joinToString("") { "%02x".format(it) }
+    return "$safeId.m3u"
+}
