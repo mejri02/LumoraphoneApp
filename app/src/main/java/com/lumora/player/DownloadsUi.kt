@@ -36,14 +36,21 @@ fun MiniPlayer(vm: AppVM, modifier: Modifier = Modifier, onExpand: () -> Unit = 
     val primary = MaterialTheme.colorScheme.primary
     var pos by remember(req.url) { mutableLongStateOf(0L) }
     var dur by remember(req.url) { mutableLongStateOf(0L) }
-    LaunchedEffect(req.url) {
-        while (true) {
-            vm.exo?.let { p ->
-                pos = p.currentPosition
-                dur = p.duration.coerceAtLeast(0L)
-            }
-            delay(500)
+    LaunchedEffect(req.url, req.kind, vm.isPlaying) {
+        if (req.kind == "live") {
+            // The mini-player only shows a LIVE label for channels; do not poll unused positions.
+            pos = 0L
+            dur = 0L
+            return@LaunchedEffect
         }
+        do {
+            vm.exo?.let { player ->
+                pos = player.currentPosition
+                dur = player.duration.coerceAtLeast(0L)
+            }
+            if (!vm.isPlaying) break
+            delay(500)
+        } while (true)
     }
     Column(
         modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface).clickable { onExpand() }
