@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import app.cash.turbine.test
 import io.mockk.every
+import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -118,7 +119,7 @@ class CatalogRepositoryTest {
     @Test
     fun cacheKeyIncludesCredentialsAndStaleUsesRefreshWindow() = runTest {
         val storage = mockk<CatalogStorage>()
-        every { storage.time(any(), any()) } returns 1_000L
+        coEvery { storage.time(any(), any()) } returns 1_000L
         val repository = CatalogRepository(storage)
         val source = Source("id", "name", "xtream", "http://host", user = "u", pass = "p")
         val changed = source.copy(pass = "different")
