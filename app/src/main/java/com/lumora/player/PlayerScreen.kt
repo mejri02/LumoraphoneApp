@@ -563,7 +563,7 @@ fun PlayerPane(
         }
 
         val channels = vm.playList.toList()
-        val currentKey = req.item?.key
+        val currentKey = vm.detail?.takeIf { it.kind == "live" && it.srcId == req.src?.id }?.key ?: req.item?.key
         LaunchedEffect(showChannelList, currentKey, channels) {
             if (showChannelList) {
                 val selectedIndex = channels.indexOfFirst { it.key == currentKey }
