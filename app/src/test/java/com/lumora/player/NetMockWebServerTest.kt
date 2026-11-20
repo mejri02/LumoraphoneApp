@@ -1,11 +1,15 @@
 package com.lumora.player
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -35,4 +39,17 @@ class NetMockWebServerTest {
             assertEquals("Access denied (HTTP 403)", error.message)
         }
     }
+    @Test
+    fun cancellingTextCancelsTheUnderlyingHttpCall() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            val job = launch {
+                Net.textWithClient(server.url("/slow").toString(), OkHttpClient())
+            }
+            assertEquals("/slow", server.takeRequest(2, TimeUnit.SECONDS)?.path)
+            job.cancelAndJoin()
+            assertTrue(job.isCancelled)
+        }
+    }
+
 }
