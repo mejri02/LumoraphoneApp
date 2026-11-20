@@ -19,6 +19,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -294,8 +295,11 @@ class AppVM @Inject constructor(
         val result = if (names.isEmpty()) filtered else filtered.map { item ->
             names[item.key]?.let { item.copy(name = it) } ?: item
         }
-        visibleItemsCache[kind] = VisibleItemsCache(raw, activeSrc, customizationVersion, enabled, result)
-        return result
+        // Cache a structurally immutable snapshot so UI consumers cannot mutate a shared catalog
+        // list behind Compose's state observation.
+        val immutableResult = result.toPersistentList()
+        visibleItemsCache[kind] = VisibleItemsCache(raw, activeSrc, customizationVersion, enabled, immutableResult)
+        return immutableResult
     }
 
     fun catalogPaging(
