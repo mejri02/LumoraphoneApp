@@ -1,6 +1,9 @@
 package com.lumora.player
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -66,8 +69,12 @@ object Net {
 
     /** Shared HTTP path; internal overload allows deterministic MockWebServer coverage. */
     internal suspend fun textWithClient(url: String, httpClient: OkHttpClient): String = withContext(Dispatchers.IO) {
+        val call = httpClient.newCall(request(url))
+        val cancellation = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) call.cancel()
+        }
         try {
-            httpClient.newCall(request(url)).execute().use { r ->
+            call.execute().use { r ->
                 if (!r.isSuccessful) throw IOException(httpMsg(r.code))
                 val body = r.body ?: return@use ""
                 val src = body.source()
@@ -78,6 +85,8 @@ object Net {
         } catch (e: IOException) {
             if (isServerMessage(e)) throw e
             throw IOException(friendly(e))
+        } finally {
+            cancellation?.dispose()
         }
     }
 
@@ -102,8 +111,12 @@ object Net {
                 throw IOException("Invalid URL")
             }
         }
+        val call = clientFor(readSec).newCall(request(url))
+        val cancellation = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) call.cancel()
+        }
         try {
-            clientFor(readSec).newCall(request(url)).execute().use { r ->
+            call.execute().use { r ->
                 if (!r.isSuccessful) throw IOException(httpMsg(r.code))
                 val body = r.body ?: throw IOException("Invalid response from server")
                 block(body.charStream().buffered(64 * 1024))
@@ -111,6 +124,8 @@ object Net {
         } catch (e: IOException) {
             if (isServerMessage(e) || e.message == "Invalid response from server") throw e
             throw IOException(friendly(e))
+        } finally {
+            cancellation?.dispose()
         }
     }
 
