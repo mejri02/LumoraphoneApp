@@ -192,7 +192,8 @@ class DownloadsRepository @Inject constructor(
     private fun isRetryable(error: Exception): Boolean {
         val message = error.message.orEmpty()
         if (message.startsWith("Access denied") || message == "HTTP 404" ||
-            message == "HTTP 410" || message == "HTTP 400"
+            message == "HTTP 410" || message == "HTTP 400" ||
+            message == "Invalid URL" || message.contains("unsupported scheme", ignoreCase = true)
         ) {
             return false
         }
