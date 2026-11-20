@@ -6,7 +6,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 interface CatalogStorage {
-    fun time(sourceKey: String, kind: String): Long
+    suspend fun time(sourceKey: String, kind: String): Long
     suspend fun read(sourceKey: String, kind: String): List<Item>?
     suspend fun write(sourceKey: String, kind: String, items: List<Item>)
     fun clear()
@@ -16,7 +16,7 @@ interface CatalogStorage {
 class LegacyCatalogStorage @Inject constructor(
     private val cache: CatalogCache
 ) : CatalogStorage {
-    override fun time(sourceKey: String, kind: String): Long = cache.time(sourceKey, kind)
+    override suspend fun time(sourceKey: String, kind: String): Long = withContext(Dispatchers.IO) { cache.time(sourceKey, kind) }
 
     override suspend fun read(sourceKey: String, kind: String): List<Item>? = cache.read(sourceKey, kind)
 
@@ -43,14 +43,15 @@ class CatalogRepository @Inject constructor(
 
     fun cacheKey(source: Source): String = catalogCacheKey(source)
 
-    fun isStale(source: Source, kind: String, refreshHours: Int, nowMillis: Long = System.currentTimeMillis()): Boolean {
-        val timestamp = storage.time(cacheKey(source), kind)
-        if (timestamp == 0L) return true
-        if (refreshHours <= 0) return false
-        return nowMillis - timestamp > refreshHours * 3_600_000L
-    }
+    suspend fun isStale(source: Source, kind: String, refreshHours: Int, nowMillis: Long = System.currentTimeMillis()): Boolean =
+        withContext(Dispatchers.IO) {
+            val timestamp = storage.time(cacheKey(source), kind)
+            if (timestamp == 0L) true
+            else refreshHours > 0 && nowMillis - timestamp > refreshHours * 3_600_000L
+        }
 
-    fun time(source: Source, kind: String): Long = storage.time(cacheKey(source), kind)
+    suspend fun time(source: Source, kind: String): Long =
+        withContext(Dispatchers.IO) { storage.time(cacheKey(source), kind) }
 
     suspend fun read(source: Source, kind: String): List<Item>? =
         withContext(Dispatchers.IO) { storage.read(cacheKey(source), kind) }
