@@ -58,6 +58,7 @@ object Pin {
         if (p.size != 2) return false
         val salt = unhex(p[0]) ?: return false
         val want = unhex(p[1]) ?: return false
+        if (salt.size != 16 || want.size != 32) return false
         return try {
             MessageDigest.isEqual(derive(entered, salt), want)
         } catch (_: Exception) {
