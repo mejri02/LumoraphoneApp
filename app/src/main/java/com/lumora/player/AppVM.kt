@@ -468,7 +468,7 @@ class AppVM @Inject constructor(
         if (gone != null) catalogRepository.clearSource(gone)
         Store.removeSourceData(id)
         // The imported M3U file of this source is no longer needed.
-        runCatching { java.io.File(getApplication<Application>().filesDir, "playlists/$id.m3u").delete() }
+        runCatching { java.io.File(getApplication<Application>().filesDir, "playlists/${playlistFileName(id)}").delete() }
         sources.removeAll { it.id == id }
         sourcesRepository.saveAll(sources)
         if (activeSrc == id) selectSource(sources.firstOrNull()?.id ?: "")
