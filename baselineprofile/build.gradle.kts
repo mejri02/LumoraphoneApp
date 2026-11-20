@@ -12,6 +12,9 @@ android {
         minSdk = 28
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Macrobenchmark normally rejects emulators as noisy; CI runs here for regression coverage,
+        // not as a substitute for repeatable physical-device performance measurements.
+        testInstrumentationRunnerArguments["androidx.benchmark.suppressErrors"] = "EMULATOR"
     }
 
     targetProjectPath = ":app"
