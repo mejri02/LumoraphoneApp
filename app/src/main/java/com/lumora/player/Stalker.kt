@@ -212,10 +212,11 @@ object Stalker {
                         } else if (pageRows.isNotEmpty()) 400 else 1
                     }
                     if (pageRows.isEmpty()) break
-                    val before = recovered.size
+                    val pageSignature = pageRows.joinToString("\\u001f") { channelKey(it) }
+                    // Some portals ignore "p" and repeat page 1; compare page contents, not
+                    // newly-added IDs, because channels may legitimately appear in several genres.
+                    if (!seenPages.add(pageSignature)) break
                     pageRows.forEach { recovered.putIfAbsent(channelKey(it), it) }
-                    // Some portals ignore "p" and repeat page 1; stop instead of looping 400 times.
-                    if (recovered.size == before) break
                     page++
                 }
                 return recovered.values.toList()
