@@ -277,31 +277,43 @@ object Stalker {
                 emptyList()
             }
             val names = cats.associate { genreId(it) to genreTitle(it) }
-            val out = ArrayList<Item>()
+            val out = LinkedHashMap<String, Item>()
             var page = 1
-            var pages = 1
-            while (page <= pages && page <= 400) {
-                val r = call(s, mapOf("type" to type, "action" to "get_ordered_list", "genre" to "*", "p" to page.toString(), "sortby" to "added"), token)
-                val rows = list(r.opt("data"))
+            var pageLimit = 400
+            while (page <= pageLimit) {
+                val response = call(
+                    s,
+                    mapOf("type" to type, "action" to "get_ordered_list", "genre" to "*", "p" to page.toString(), "sortby" to "added"),
+                    token
+                )
+                val pageRows = rows(response)
                 if (page == 1) {
-                    val total = r.optInt("total_items", 0)
-                    pages = if (rows.isNotEmpty() && total > 0) ((total + rows.size - 1) / rows.size).coerceAtMost(400) else 1
+                    val total = response.optInt("total_items", 0)
+                    if (total > 0 && pageRows.isNotEmpty()) {
+                        pageLimit = ((total + pageRows.size - 1) / pageRows.size).coerceAtMost(400)
+                    }
                 }
-                rows.forEach { c ->
-                    val id = c.optString("id")
-                    val title = c.optString("name").ifBlank { "Unknown" }
+                if (pageRows.isEmpty()) break
+                val before = out.size
+                pageRows.forEach { c ->
+                    val id = field(c, "id", "movie_id", "series_id")
+                    if (id.isBlank()) return@forEach
+                    val title = field(c, "name", "title").ifBlank { "Unknown" }
                     val categoryId = field(c, "category_id", "genre_id", "tv_genre_id", "genre")
-                    val categoryName = names[categoryId]
-                        ?: field(c, "category_name", "genre_name", "category_title")
-                    out.add(Item(id, title, categoryName.ifBlank { "Uncategorized" },
-                        logo(s, c.optString("screenshot_uri").ifBlank { c.optString("logo") }),
+                    val categoryName = names[categoryId].orEmpty().ifBlank {
+                        field(c, "category_name", "genre_name", "category_title")
+                    }
+                    out.putIfAbsent(id, Item(id, title, categoryName.ifBlank { "Uncategorized" },
+                        logo(s, field(c, "screenshot_uri", "logo", "logo_url")),
                         if (kind == "vod") "vod" else "series", srcId = s.id,
-                        rating = c.optString("rating_imdb").toDoubleOrNull() ?: 0.0,
-                        plot = c.optString("description"), cmd = c.optString("cmd")))
+                        rating = field(c, "rating_imdb", "rating").toDoubleOrNull() ?: 0.0,
+                        plot = field(c, "description", "plot"), cmd = field(c, "cmd", "url")))
                 }
+                // Some portals ignore the page argument. Stop if a page adds no new entries.
+                if (out.size == before) break
                 page++
             }
-            out
+            out.values.toList()
         }
     }
 
