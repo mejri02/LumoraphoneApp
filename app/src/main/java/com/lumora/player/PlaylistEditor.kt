@@ -22,6 +22,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun PlaylistEditorScreen(vm: AppVM, onClose: () -> Unit) {
@@ -38,7 +40,12 @@ fun PlaylistEditorScreen(vm: AppVM, onClose: () -> Unit) {
     }
 
     val all = vm.catalog[kind].orEmpty()
-    val allGroups = remember(all) { all.groupBy { it.group }.entries.sortedBy { groupName(it.key).lowercase() } }
+    val allGroups by produceState<List<Map.Entry<String, List<Item>>>>(emptyList(), all) {
+        // Grouping a large IPTV catalog is CPU work; keep it off the Compose main thread.
+        value = withContext(Dispatchers.Default) {
+            all.groupBy { it.group }.entries.sortedBy { groupName(it.key).lowercase() }
+        }
+    }
     val grouped = allGroups
         .filter { (group, items) ->
             query.isBlank() ||
