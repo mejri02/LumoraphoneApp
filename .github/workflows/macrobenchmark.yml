@@ -1,6 +1,13 @@
 name: Lumora Macrobenchmark
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "baselineprofile/**"
+      - "app/build.gradle.kts"
+      - ".github/workflows/macrobenchmark.yml"
   workflow_dispatch:
   schedule:
     - cron: "0 4 * * 1"
