@@ -78,6 +78,7 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
     var url by remember { mutableStateOf(start.url) }
     var user by remember { mutableStateOf(start.user) }
     var pass by remember { mutableStateOf(start.pass) }
+    var showPassword by remember { mutableStateOf(false) }
     var format by remember { mutableStateOf(start.format) }
     var mac by remember { mutableStateOf(start.mac) }
     var menu by remember { mutableStateOf(false) }
@@ -128,7 +129,10 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
                 url = pair.first
                 if (name.isBlank()) name = pair.second.substringBeforeLast('.')
                 result = ""
-            }.onFailure { err -> result = "Could not read the playlist file: " + (err.message ?: "unknown error") }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                result = "Could not read the playlist file: " + (err.message ?: "unknown error")
+            }
         }
     }
 
@@ -169,8 +173,23 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
                 if (type == "xtream") {
                     OutlinedTextField(user, { user = it }, label = { Text(stringResource(R.string.source_username)) }, singleLine = true)
                     OutlinedTextField(
-                        pass, { pass = it }, label = { Text(stringResource(R.string.common_password)) }, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation()
+                        pass,
+                        { pass = it },
+                        label = { Text(stringResource(R.string.common_password)) },
+                        singleLine = true,
+                        visualTransformation = if (showPassword) {
+                            androidx.compose.ui.text.input.VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showPassword) "Hide password" else "Show password"
+                                )
+                            }
+                        }
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         FilterChip(format == "auto", { format = "auto" }, { Text(stringResource(R.string.source_auto_format)) })
