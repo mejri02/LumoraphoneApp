@@ -136,17 +136,26 @@ object Net {
                 }
 
                 override fun onResponse(call: Call, response: Response) {
-                    if (!continuation.isActive) {
-                        response.close()
-                        return
-                    }
-                    val result = try {
-                        response.use(block)
+                    try {
+                        // Do not parse large playlists on OkHttp's dispatcher: Coil shares this
+                        // client and must remain free to load posters while catalogs are processed.
+                        Dispatchers.IO.dispatch(continuation.context, Runnable {
+                            if (!continuation.isActive) {
+                                response.close()
+                                return@Runnable
+                            }
+                            val result = try {
+                                response.use(block)
+                            } catch (error: Throwable) {
+                                if (continuation.isActive) continuation.resumeWith(Result.failure(error))
+                                return@Runnable
+                            }
+                            if (continuation.isActive) continuation.resumeWith(Result.success(result))
+                        })
                     } catch (error: Throwable) {
+                        response.close()
                         if (continuation.isActive) continuation.resumeWith(Result.failure(error))
-                        return
                     }
-                    if (continuation.isActive) continuation.resumeWith(Result.success(result))
                 }
             })
         } catch (error: Throwable) {
