@@ -93,8 +93,30 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
                 runCatching {
                     val dir = java.io.File(formCtx.filesDir, "playlists").apply { mkdirs() }
                     val f = java.io.File(dir, playlistFileName(start.id))
-                    val input = formCtx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("cannot open the file")
-                    input.use { inp -> f.outputStream().use { inp.copyTo(it) } }
+                    val temp = java.io.File(dir, ".${f.name}.tmp")
+                    try {
+                        val input = formCtx.contentResolver.openInputStream(uri)
+                            ?: throw java.io.IOException("cannot open the file")
+                        input.use { inp ->
+                            java.io.FileOutputStream(temp).use { out ->
+                                val buffer = ByteArray(64 * 1024)
+                                var total = 0L
+                                while (true) {
+                                    val read = inp.read(buffer)
+                                    if (read < 0) break
+                                    total += read
+                                    if (total > 128L * 1024L * 1024L) {
+                                        throw java.io.IOException("Playlist file is larger than 128 MB")
+                                    }
+                                    out.write(buffer, 0, read)
+                                }
+                                out.fd.sync()
+                            }
+                        }
+                        if (!temp.renameTo(f)) throw java.io.IOException("Could not save the imported playlist")
+                    } finally {
+                        temp.delete()
+                    }
                     val label = formCtx.contentResolver.query(uri, null, null, null, null)?.use { c ->
                         val ix = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
                         if (ix >= 0 && c.moveToFirst()) c.getString(ix).orEmpty() else ""
