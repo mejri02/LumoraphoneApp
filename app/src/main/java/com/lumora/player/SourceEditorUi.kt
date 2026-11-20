@@ -92,7 +92,7 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
             val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
                     val dir = java.io.File(formCtx.filesDir, "playlists").apply { mkdirs() }
-                    val f = java.io.File(dir, start.id + ".m3u")
+                    val f = java.io.File(dir, playlistFileName(start.id))
                     val input = formCtx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("cannot open the file")
                     input.use { inp -> f.outputStream().use { inp.copyTo(it) } }
                     val label = formCtx.contentResolver.query(uri, null, null, null, null)?.use { c ->
