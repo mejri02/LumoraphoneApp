@@ -29,9 +29,15 @@ class DownloadService : Service() {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             else startForeground(NOTIF_ID, n)
         } catch (_: Exception) {
+            shown = -1
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        shown = -1
+        super.onDestroy()
     }
 
     private fun buildNotification(count: Int): Notification {
@@ -74,7 +80,8 @@ class DownloadService : Service() {
                 }
                 shown = active
             } catch (_: Exception) {
-                // Starting a foreground service from the background can be refused; downloads just continue best-effort.
+                // Retry on the next sync instead of believing a notification service was started.
+                shown = -1
             }
         }
     }
