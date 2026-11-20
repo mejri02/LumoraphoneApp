@@ -70,4 +70,18 @@ class M3uTest {
         assertEquals(listOf("Comedy 24x7"), live.map { it.name })
         assertEquals(listOf("Show 2x05"), vod.map { it.name })
     }
+    @Test fun extGrpAppliesOnlyToTheNextEntry() {
+        val input = """
+            #EXTM3U
+            #EXTGRP:News
+            #EXTINF:-1,First channel
+            https://example.com/first.ts
+            #EXTINF:-1,Second channel
+            https://example.com/second.ts
+        """.trimIndent()
+
+        val (live, _, _) = M3u.parse(input, "t")
+        assertEquals(listOf("News", "Uncategorized"), live.map { it.group })
+    }
+
 }
