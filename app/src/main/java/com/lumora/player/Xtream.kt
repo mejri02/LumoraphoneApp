@@ -83,8 +83,8 @@ object Xtream {
 
     private fun ratingOf(o: JSONObject): Double {
         val r = o.str("rating").toDoubleOrNull() ?: 0.0
-        if (r > 0.0) return r
-        return (o.str("rating_5based").toDoubleOrNull() ?: 0.0) * 2.0
+        if (r.isFinite() && r > 0.0) return r
+        return normalizedRating((o.str("rating_5based").toDoubleOrNull() ?: 0.0) * 2.0)
     }
 
     /** Reads one JSON object from [r] as a flat map of scalar values (nested values are skipped). */
@@ -163,7 +163,8 @@ object Xtream {
                         val name = (m["name"] ?: "").ifBlank { "Unknown" }
                         val rating = run {
                             val a = m["rating"]?.toDoubleOrNull() ?: 0.0
-                            if (a > 0.0) a else (m["rating_5based"]?.toDoubleOrNull() ?: 0.0) * 2.0
+                            if (a.isFinite() && a > 0.0) a
+                            else normalizedRating((m["rating_5based"]?.toDoubleOrNull() ?: 0.0) * 2.0)
                         }
                         when (kind) {
                             "live" -> out.add(Item(m["stream_id"].orEmpty(), name, group, m["stream_icon"].orEmpty(), "live", srcId = s.id, added = m["added"]?.toLongOrNull() ?: 0L))
