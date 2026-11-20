@@ -627,10 +627,13 @@ fun SearchTab(vm: AppVM) {
     val roomSearchReady by produceState<Boolean?>(null, source?.id, source?.url) {
         value = source?.let { vm.hasCatalogSnapshots(it, listOf("live", "vod", "series")) }
     }
-    LaunchedEffect(vm.activeSrc, roomSearchReady) {
+    LaunchedEffect(vm.activeSrc, roomSearchReady, vm.unlocked, vm.pin, vm.hasCatalogCustomization()) {
         // Room-backed FTS search is paged. Do not also hydrate all three full catalogs into
-        // ViewModel memory when the persistent snapshots are already available.
-        if (roomSearchReady == false) {
+        // ViewModel memory unless a fallback/customized search path actually needs them.
+        val needsInMemoryCatalog = roomSearchReady == false ||
+            vm.hasCatalogCustomization() ||
+            (vm.pin.isNotEmpty() && !vm.unlocked)
+        if (needsInMemoryCatalog) {
             listOf("live", "vod", "series").forEach { vm.load(it) }
         }
     }
