@@ -1,5 +1,7 @@
 package com.lumora.player
 
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -35,7 +37,8 @@ class LegacyCatalogStorage @Inject constructor(
 
 @Singleton
 class CatalogRepository @Inject constructor(
-    private val storage: CatalogStorage
+    private val storage: CatalogStorage,
+    @ApplicationContext private val context: Context
 ) {
     data class NetworkCatalog(
         val items: Map<String, List<Item>>
@@ -74,7 +77,12 @@ class CatalogRepository @Inject constructor(
             return NetworkCatalog(mapOf(kind to list))
         }
 
-        val result = Net.stream(source.url.trim(), 300) { reader ->
+        val playlistDir = java.io.File(context.filesDir, "playlists")
+        val result = Net.stream(
+            source.url.trim(),
+            300,
+            allowedPlaylistDir = playlistDir
+        ) { reader ->
             M3u.parse(reader.buffered().lineSequence(), source.id)
         }
         return NetworkCatalog(
