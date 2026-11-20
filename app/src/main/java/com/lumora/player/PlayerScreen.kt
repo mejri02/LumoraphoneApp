@@ -124,8 +124,8 @@ fun PlayerPane(
                 input.use { inp -> file.outputStream().use { inp.copyTo(it) } }
                 subtitleFile = file
                 subtitleOffset = 0
-                subtitleStatus = "Subtitle loaded: ${file.name}"
-                applySubtitleFile(exo, req.url, file, 0)
+                val error = applySubtitleFile(exo, req.url, file, 0)
+                subtitleStatus = if (error == null) "Subtitle loaded: ${file.name}" else "Could not apply subtitle: $error"
             } catch (e: Exception) { subtitleStatus = "Could not read subtitle file: ${e.message ?: "unknown error"}" }
         }
     }
@@ -723,9 +723,27 @@ fun PlayerPane(
                         Divider()
                         Text("Sync: ${if (subtitleOffset > 0) "+" else ""}%.1f s".format(Locale.US, subtitleOffset / 1000.0))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(onClick = { subtitleOffset -= 500; applySubtitleFile(exo, req.url, subtitleFile!!, subtitleOffset) }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.player_subtitle_minus_half)) }
-                            OutlinedButton(onClick = { subtitleOffset += 500; applySubtitleFile(exo, req.url, subtitleFile!!, subtitleOffset) }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.player_subtitle_plus_half)) }
-                            TextButton(onClick = { subtitleOffset = 0; applySubtitleFile(exo, req.url, subtitleFile!!, 0) }) { Text(stringResource(R.string.player_subtitle_reset)) }
+                            OutlinedButton(onClick = {
+                                subtitleFile?.let { file ->
+                                    subtitleOffset -= 500
+                                    subtitleStatus = applySubtitleFile(exo, req.url, file, subtitleOffset)
+                                        ?.let { "Could not sync subtitle: $it" } ?: "Subtitle synchronization updated"
+                                }
+                            }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.player_subtitle_minus_half)) }
+                            OutlinedButton(onClick = {
+                                subtitleFile?.let { file ->
+                                    subtitleOffset += 500
+                                    subtitleStatus = applySubtitleFile(exo, req.url, file, subtitleOffset)
+                                        ?.let { "Could not sync subtitle: $it" } ?: "Subtitle synchronization updated"
+                                }
+                            }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.player_subtitle_plus_half)) }
+                            TextButton(onClick = {
+                                subtitleFile?.let { file ->
+                                    subtitleOffset = 0
+                                    subtitleStatus = applySubtitleFile(exo, req.url, file, 0)
+                                        ?.let { "Could not sync subtitle: $it" } ?: "Subtitle synchronization reset"
+                                }
+                            }) { Text(stringResource(R.string.player_subtitle_reset)) }
                         }
                     }
                     if (subtitleStatus.isNotBlank()) Text(subtitleStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
@@ -745,13 +763,14 @@ private fun audioLabel(f: androidx.media3.common.Format, n: Int): String {
     return name + ch
 }
 
-private fun applySubtitleFile(player: androidx.media3.exoplayer.ExoPlayer, videoUrl: String, original: File, offsetMs: Int) {
-    try {
+private fun applySubtitleFile(player: androidx.media3.exoplayer.ExoPlayer, videoUrl: String, original: File, offsetMs: Int): String? {
+    return try {
         val raw = decodeSubtitle(original.readBytes())
         val shifted = shiftSubtitleTimestamps(raw, offsetMs)
         // Trust the file content as well as the extension: some pickers report a generic name.
         val isVtt = original.extension.equals("vtt", true) || raw.trimStart().startsWith("WEBVTT", ignoreCase = true)
-        val out = File(original.parentFile, "${original.nameWithoutExtension}_offset_${offsetMs}.${if (isVtt) "vtt" else "srt"}")
+        // Reuse one derived file instead of leaving a new cache file behind for every sync tap.
+        val out = File(original.parentFile, "${original.nameWithoutExtension}_lumora.${if (isVtt) "vtt" else "srt"}")
         out.writeText(shifted, Charsets.UTF_8)
         val mime = if (isVtt) "text/vtt" else "application/x-subrip"
         val config = androidx.media3.common.MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(out))
@@ -762,7 +781,10 @@ private fun applySubtitleFile(player: androidx.media3.exoplayer.ExoPlayer, video
         player.replaceMediaItem(player.currentMediaItemIndex.coerceAtLeast(0), item)
         player.seekTo(position)
         player.playWhenReady = wasPlaying
-    } catch (_: Exception) { }
+        null
+    } catch (e: Exception) {
+        e.message ?: "unknown error"
+    }
 }
 
 /**
