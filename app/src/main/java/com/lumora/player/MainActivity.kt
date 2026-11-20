@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.view.WindowCompat
+import androidx.hilt.navigation.compose.hiltViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import timber.log.Timber
 
@@ -75,7 +76,7 @@ class MainActivity : ComponentActivity() {
         ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(PIP_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
         setContent {
             val storeReady by Store.ready.collectAsStateWithLifecycle()
-            val appVm = if (storeReady) vm else null
+            val appVm = if (storeReady) hiltViewModel<AppVM>() else null
             val accent = Color(appVm?.accentInt() ?: 0xFFE5173F.toInt())
             val spec = themeAt(appVm?.themeIdx ?: 0, accent)
             var splashDone by rememberSaveable { mutableStateOf(false) }
