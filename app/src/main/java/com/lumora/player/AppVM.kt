@@ -530,7 +530,8 @@ class AppVM @Inject constructor(
                     Stalker.login(s)
                 } else {
                     // Read only the first few KB: playlists can be tens of MB and the test must stay fast.
-                    val head = Net.stream(s.url.trim(), 60) { rd ->
+                    val playlistDir = java.io.File(getApplication<Application>().filesDir, "playlists")
+        val head = Net.stream(s.url.trim(), 60, allowedPlaylistDir = playlistDir) { rd ->
                         val buf = CharArray(8192)
                         val n = rd.read(buf)
                         if (n > 0) String(buf, 0, n) else ""
