@@ -623,16 +623,16 @@ fun FavoritesTab(vm: AppVM) {
 fun SearchTab(vm: AppVM) {
     val navigator = LocalAppNavigator.current
     var q by remember { mutableStateOf("") }
+    val source = vm.src()
+    val roomSearchReady by produceState<Boolean?>(null, source?.id, source?.url) {
+        value = source?.let { vm.hasCatalogSnapshots(it, listOf("live", "vod", "series")) }
+    }
     LaunchedEffect(vm.activeSrc, roomSearchReady) {
         // Room-backed FTS search is paged. Do not also hydrate all three full catalogs into
         // ViewModel memory when the persistent snapshots are already available.
         if (roomSearchReady == false) {
             listOf("live", "vod", "series").forEach { vm.load(it) }
         }
-    }
-    val source = vm.src()
-    val roomSearchReady by produceState<Boolean?>(null, source?.id, source?.url) {
-        value = source?.let { vm.hasCatalogSnapshots(it, listOf("live", "vod", "series")) }
     }
     val live = vm.visibleItems("live")
     val vod = vm.visibleItems("vod")
