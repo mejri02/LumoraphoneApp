@@ -159,6 +159,8 @@ object Xtream {
                     while (r.hasNext()) {
                         if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); continue }
                         readFlat(r, keep, m)
+                        val itemId = (if (kind == "series") m["series_id"] else m["stream_id"]).orEmpty()
+                        if (itemId.isBlank()) continue
                         val group = cats[m["category_id"].orEmpty()]?.ifBlank { null } ?: "Uncategorized"
                         val name = (m["name"] ?: "").ifBlank { "Unknown" }
                         val rating = run {
@@ -167,17 +169,17 @@ object Xtream {
                             else normalizedRating((m["rating_5based"]?.toDoubleOrNull() ?: 0.0) * 2.0)
                         }
                         when (kind) {
-                            "live" -> out.add(Item(m["stream_id"].orEmpty(), name, group, m["stream_icon"].orEmpty(), "live", srcId = s.id, added = m["added"]?.toLongOrNull() ?: 0L))
+                            "live" -> out.add(Item(itemId, name, group, m["stream_icon"].orEmpty(), "live", srcId = s.id, added = m["added"]?.toLongOrNull() ?: 0L))
                             "vod" -> out.add(
                                 Item(
-                                    m["stream_id"].orEmpty(), name, group, m["stream_icon"].orEmpty(), "vod",
+                                    itemId, name, group, m["stream_icon"].orEmpty(), "vod",
                                     ext = (m["container_extension"] ?: "").ifBlank { "mp4" }, srcId = s.id,
                                     added = m["added"]?.toLongOrNull() ?: 0L, rating = rating
                                 )
                             )
                             else -> out.add(
                                 Item(
-                                    m["series_id"].orEmpty(), name, group, m["cover"].orEmpty(), "series", srcId = s.id,
+                                    itemId, name, group, m["cover"].orEmpty(), "series", srcId = s.id,
                                     added = m["last_modified"]?.toLongOrNull() ?: 0L, rating = rating
                                 )
                             )
