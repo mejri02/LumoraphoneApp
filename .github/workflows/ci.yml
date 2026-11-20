@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -78,22 +78,19 @@ jobs:
         with:
           gradle-version: '8.14.4'
 
-      # Refresh the existing-code baseline only when manually requested.
-      # Normal push/PR runs never absorb new violations into the baseline.
-      - name: Refresh KtLint baseline (manual only)
+      # Manual only: regenerate the ktlint baseline and hand it over as an artifact.
+      # Normal push/PR runs never absorb new violations, and the workflow needs no write access.
+      - name: Generate KtLint baseline (manual only)
         if: github.event_name == 'workflow_dispatch'
-        run: gradle ktlintBaseline --no-daemon
+        run: gradle :app:ktlintGenerateBaseline --no-daemon
 
-      - name: Commit refreshed KtLint baseline
+      - name: Upload KtLint baseline (manual only)
         if: github.event_name == 'workflow_dispatch'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add config/ktlint/baseline.xml
-          if ! git diff --cached --quiet; then
-            git commit -m "chore: refresh ktlint baseline [skip ci]"
-            git push
-          fi
+        uses: actions/upload-artifact@v4
+        with:
+          name: ktlint-baseline
+          path: config/ktlint/baseline.xml
+          if-no-files-found: warn
 
       - name: Run static analysis
         run: gradle lintDebug detekt ktlintCheck --no-daemon
