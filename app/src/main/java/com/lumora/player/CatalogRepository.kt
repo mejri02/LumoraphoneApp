@@ -3,6 +3,8 @@ package com.lumora.player
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -78,12 +80,13 @@ class CatalogRepository @Inject constructor(
         }
 
         val playlistDir = java.io.File(context.filesDir, "playlists")
+        val parentContext = currentCoroutineContext()
         val result = Net.stream(
             source.url.trim(),
             300,
             allowedPlaylistDir = playlistDir
         ) { reader ->
-            M3u.parse(reader.buffered().lineSequence(), source.id)
+            M3u.parse(reader.buffered().lineSequence(), source.id) { parentContext.ensureActive() }
         }
         return NetworkCatalog(
             mapOf(
