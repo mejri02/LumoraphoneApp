@@ -177,6 +177,7 @@ fun SourceForm(vm: AppVM, start: Source, close: () -> Unit) {
                         { pass = it },
                         label = { Text(stringResource(R.string.common_password)) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         visualTransformation = if (showPassword) {
                             androidx.compose.ui.text.input.VisualTransformation.None
                         } else {
