@@ -126,6 +126,8 @@ class AppVM @Inject constructor(
     var refreshHours by mutableStateOf(settingsRepository.state.value.refreshHours)
     private var detailJob: Job? = null
     private var detailRequestId = 0
+    private var stalkerResolveJob: Job? = null
+    private var playbackRequestId = 0L
     var showSettings by mutableStateOf(false)
     var sort by mutableStateOf(settingsRepository.state.value.sort)
     var itemSort by mutableStateOf(settingsRepository.state.value.itemSort)
@@ -753,16 +755,28 @@ class AppVM @Inject constructor(
     fun play(it: Item) {
         val shownItem = displayItem(it)
         val s = srcOf(shownItem.srcId) ?: src() ?: return
+        val requestId = ++playbackRequestId
+        stalkerResolveJob?.cancel()
+        stalkerResolveJob = null
         playerController.resetLiveFormatFallback()
         playerController.resetLiveAutoRetryCount()
         bumpView(it)
         if (s.type == "stalker") {
-            viewModelScope.launch {
+            stalkerResolveJob = viewModelScope.launch {
                 try {
                     val url = Stalker.resolve(s, shownItem)
+                    // A slower portal response for the previous channel must never replace
+                    // the channel the user selected most recently.
+                    if (requestId != playbackRequestId) return@launch
                     playOrCast(PlayReq(url, shownItem.name, shownItem.kind, shownItem, s))
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    message = e.message ?: "Could not resolve Stalker stream"
+                    if (requestId == playbackRequestId) {
+                        message = e.message ?: "Could not resolve Stalker stream"
+                    }
+                } finally {
+                    if (requestId == playbackRequestId) stalkerResolveJob = null
                 }
             }
         } else {
@@ -1018,6 +1032,10 @@ class AppVM @Inject constructor(
     }
 
     fun releasePlayer() {
+        // Invalidate any in-flight Stalker create_link call before releasing the current stream.
+        playbackRequestId++
+        stalkerResolveJob?.cancel()
+        stalkerResolveJob = null
         saveCurrentProgress()
         playerController.release(exo)
         exo = null
