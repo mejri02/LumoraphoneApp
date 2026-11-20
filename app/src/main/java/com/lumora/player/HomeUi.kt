@@ -747,9 +747,14 @@ private fun PagingSearchResults(
     navigator: AppNavigator,
     modifier: Modifier
 ) {
-    val live = vm.catalogSearchPaging(source, "live", query).collectAsLazyPagingItems()
-    val vod = vm.catalogSearchPaging(source, "vod", query).collectAsLazyPagingItems()
-    val series = vm.catalogSearchPaging(source, "series", query).collectAsLazyPagingItems()
+    // Keep each Pager flow stable across unrelated recompositions; otherwise every UI update
+    // recreates the PagingSource and can restart all three searches.
+    val liveFlow = remember(source, query) { vm.catalogSearchPaging(source, "live", query) }
+    val vodFlow = remember(source, query) { vm.catalogSearchPaging(source, "vod", query) }
+    val seriesFlow = remember(source, query) { vm.catalogSearchPaging(source, "series", query) }
+    val live = liveFlow.collectAsLazyPagingItems()
+    val vod = vodFlow.collectAsLazyPagingItems()
+    val series = seriesFlow.collectAsLazyPagingItems()
     val tabs = buildList {
         add(Triple("all", "All", vod.itemCount + series.itemCount + live.itemCount))
         add(Triple("vod", "Movies", vod.itemCount))
