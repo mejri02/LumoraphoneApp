@@ -61,12 +61,15 @@ object Net {
         throw IOException("Invalid URL")
     }
 
-    suspend fun text(url: String, readSec: Long = 60, strictTls: Boolean = false): String = withContext(Dispatchers.IO) {
+    suspend fun text(url: String, readSec: Long = 60, strictTls: Boolean = false): String =
+        textWithClient(url, clientFor(readSec, strictTls))
+
+    /** Shared HTTP path; internal overload allows deterministic MockWebServer coverage. */
+    internal suspend fun textWithClient(url: String, httpClient: OkHttpClient): String = withContext(Dispatchers.IO) {
         try {
-            clientFor(readSec, strictTls).newCall(request(url)).execute().use { r ->
+            httpClient.newCall(request(url)).execute().use { r ->
                 if (!r.isSuccessful) throw IOException(httpMsg(r.code))
                 val body = r.body ?: return@use ""
-                // Small API replies only; huge catalogs go through stream(). Stops an endless/hostile reply.
                 val src = body.source()
                 src.request(MAX_TEXT_BYTES + 1)
                 if (src.buffer.size > MAX_TEXT_BYTES) throw IOException("Response too large")
