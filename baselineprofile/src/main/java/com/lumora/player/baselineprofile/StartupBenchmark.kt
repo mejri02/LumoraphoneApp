@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,7 +60,9 @@ class StartupBenchmark {
                 val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
                 // Navigate when the Catalog destination is exposed by the current UI state.
                 // A missing saved IPTV source is intentionally not fabricated by a benchmark.
-                device.findObject(By.text("Catalog"))?.click()
+                val catalogTab = device.wait(Until.findObject(By.text("Catalog")), 15_000)
+                    ?: throw AssertionError("Catalog tab did not become available after startup")
+                catalogTab.click()
                 device.waitForIdle()
                 val width = device.displayWidth
                 val height = device.displayHeight
