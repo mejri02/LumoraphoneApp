@@ -82,12 +82,19 @@ object Net {
     }
 
     /** Streams the response body to [block] without loading it all in memory (for huge catalogs). */
-    suspend fun <T> stream(url: String, readSec: Long = 60, block: (java.io.Reader) -> T): T = withContext(Dispatchers.IO) {
+    suspend fun <T> stream(
+        url: String,
+        readSec: Long = 60,
+        allowedPlaylistDir: java.io.File? = null,
+        block: (java.io.Reader) -> T
+    ): T = withContext(Dispatchers.IO) {
         if (url.startsWith("file:")) {
             return@withContext try {
                 val f = java.io.File(java.net.URI(url))
                 // Only playlists the app itself imported (filesDir/playlists/*.m3u); never other app data.
-                if (!isImportedPlaylist(f)) throw IOException("Cannot read the playlist file")
+                if (allowedPlaylistDir == null || !isImportedPlaylist(f, allowedPlaylistDir)) {
+                    throw IOException("Cannot read the playlist file")
+                }
                 f.bufferedReader().use { block(it) }
             } catch (e: java.io.IOException) {
                 throw IOException("Cannot read the playlist file")
@@ -107,9 +114,14 @@ object Net {
         }
     }
 
-    fun isImportedPlaylist(f: java.io.File): Boolean {
-        val c = try { f.canonicalFile } catch (_: IOException) { return false }
-        return c.parentFile?.name == "playlists" && c.name.endsWith(".m3u", ignoreCase = true)
+    fun isImportedPlaylist(f: java.io.File, playlistsDir: java.io.File): Boolean {
+        val canonicalFile = try { f.canonicalFile } catch (_: IOException) { return false }
+        val canonicalDir = try { playlistsDir.canonicalFile } catch (_: IOException) { return false }
+        // Comparing the canonical parent prevents path traversal and symlinks to another directory
+        // that merely happens to be named "playlists".
+        return canonicalFile.parentFile == canonicalDir &&
+            canonicalFile.isFile &&
+            canonicalFile.name.endsWith(".m3u", ignoreCase = true)
     }
 
     fun isServerMessage(e: IOException): Boolean {
