@@ -1510,7 +1510,14 @@ class AppVM @Inject constructor(
             } catch (_: Exception) {
                 null
             } ?: continue
-            if (s.id.isNotBlank() && restored.none { it.id == s.id }) restored.add(s)
+            if (
+                s.id.isNotBlank() &&
+                s.type in setOf("xtream", "stalker", "m3u") &&
+                s.url.isNotBlank() &&
+                restored.none { it.id == s.id }
+            ) {
+                restored.add(s)
+            }
         }
         if (restored.isEmpty()) throw IOException("The backup contains no valid sources")
 
