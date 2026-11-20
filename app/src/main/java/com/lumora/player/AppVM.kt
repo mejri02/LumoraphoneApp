@@ -1527,9 +1527,34 @@ class AppVM @Inject constructor(
             changeAspect(st.optString("aspect", aspectMode))
         }
 
+        val previousSources = sources.toList()
+        val restoredById = restored.associateBy { it.id }
+        previousSources.forEach { previous ->
+            val replacement = restoredById[previous.id]
+            if (replacement == null || cacheKey(previous) != cacheKey(replacement)) {
+                catalogRepository.clearSource(previous)
+            }
+            if (replacement == null) {
+                Store.removeSourceData(previous.id)
+            }
+            // Imported M3U files are source-specific. Remove obsolete local copies when the
+            // restored source no longer points to the same playlist.
+            if (previous.type == "m3u" &&
+                previous.url.startsWith("file:") &&
+                (replacement == null || replacement.url != previous.url)
+            ) {
+                runCatching {
+                    java.io.File(
+                        getApplication<Application>().filesDir,
+                        "playlists/${playlistFileName(previous.id)}"
+                    ).delete()
+                }
+            }
+        }
+
         sources.clear()
         sources.addAll(restored)
-        Store.saveSources(sources)
+        sourcesRepository.saveAll(sources)
 
         val ids = restored.map { it.id }.toSet()
         val favMap = HashMap<String, MutableList<Item>>()
