@@ -31,6 +31,7 @@ class PlaybackService : Service() {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             else startForeground(NOTIF_ID, n)
         } catch (_: Exception) {
+            running = false
             stopSelf()
             return START_NOT_STICKY
         }
@@ -39,6 +40,11 @@ class PlaybackService : Service() {
             stopSelf(startId) // a newer start (channel switch) keeps the service alive
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        running = false
+        super.onDestroy()
     }
 
     private fun buildNotification(title: String): Notification {
@@ -89,6 +95,7 @@ class PlaybackService : Service() {
                 )
                 running = true
             } catch (_: Exception) {
+                running = false
             }
         }
 
