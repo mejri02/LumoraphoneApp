@@ -1483,6 +1483,8 @@ class AppVM @Inject constructor(
             .put("grid", gridSize)
             .put("backgroundDimming", backgroundDimming)
             .put("wifiOnly", wifiOnly)
+            .put("insecureTls", insecureTls)
+            .put("recentSearches", JSONArray(recentSearches))
             .put("smartDecoderOn", smartDecoderOn)
             .put("playlistEditorOn", playlistEditorOn)
             .put("mergeFavoritesOn", mergeFavoritesOn)
@@ -1529,6 +1531,16 @@ class AppVM @Inject constructor(
             changeGridSize(st.optInt("grid", gridSize))
             changeBackgroundDimming(st.optInt("backgroundDimming", backgroundDimming))
             changeWifiOnly(st.optBoolean("wifiOnly", wifiOnly))
+            changeInsecureTls(st.optBoolean("insecureTls", insecureTls))
+            st.optJSONArray("recentSearches")?.let { savedSearches ->
+                val restoredSearches = buildList {
+                    for (i in 0 until savedSearches.length()) {
+                        savedSearches.optString(i).trim().takeIf(String::isNotBlank)?.let(::add)
+                    }
+                }.distinctBy { it.lowercase() }.take(8)
+                recentSearches = restoredSearches
+                settingsRepository.setRecentSearches(restoredSearches)
+            }
             setSmartDecoder(st.optBoolean("smartDecoderOn", smartDecoderOn))
             setPlaylistEditor(st.optBoolean("playlistEditorOn", playlistEditorOn))
             setMergeFavorites(st.optBoolean("mergeFavoritesOn", mergeFavoritesOn))
