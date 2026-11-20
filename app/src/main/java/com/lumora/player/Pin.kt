@@ -45,7 +45,10 @@ object Pin {
         if (stored.isEmpty()) return true
         if (!isHashed(stored)) return stored.length == 4 && stored.all { it.isDigit() }
         val p = stored.removePrefix(PREFIX).split(':')
-        return p.size == 2 && unhex(p[0]) != null && unhex(p[1]) != null
+        if (p.size != 2) return false
+        val salt = unhex(p[0]) ?: return false
+        val hash = unhex(p[1]) ?: return false
+        return salt.size == 16 && hash.size == 32
     }
 
     fun verify(entered: String, stored: String): Boolean {
