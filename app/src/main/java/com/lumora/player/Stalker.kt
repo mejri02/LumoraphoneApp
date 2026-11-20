@@ -172,8 +172,14 @@ object Stalker {
 
             fun resolvedGenre(channel: JSONObject): String {
                 val raw = channelGenreId(channel)
-                if (raw.isBlank() || raw == "0" || raw == "-1") return ""
-                return names[raw] ?: raw.takeIf { !it.all(Char::isDigit) }.orEmpty()
+                val mapped = if (raw.isBlank() || raw == "0" || raw == "-1") {
+                    ""
+                } else {
+                    names[raw] ?: raw.takeIf { !it.all(Char::isDigit) }.orEmpty()
+                }
+                return mapped.ifBlank {
+                    field(channel, "tv_genre_name", "genre_name", "genre_title", "category_name", "category_title")
+                }
             }
 
             // Recover category membership from get_ordered_list. Stalker portals
@@ -284,7 +290,10 @@ object Stalker {
                 rows.forEach { c ->
                     val id = c.optString("id")
                     val title = c.optString("name").ifBlank { "Unknown" }
-                    out.add(Item(id, title, names[c.optString("category_id")] ?: "Uncategorized",
+                    val categoryId = field(c, "category_id", "genre_id", "tv_genre_id", "genre")
+                    val categoryName = names[categoryId]
+                        ?: field(c, "category_name", "genre_name", "category_title")
+                    out.add(Item(id, title, categoryName.ifBlank { "Uncategorized" },
                         logo(s, c.optString("screenshot_uri").ifBlank { c.optString("logo") }),
                         if (kind == "vod") "vod" else "series", srcId = s.id,
                         rating = c.optString("rating_imdb").toDoubleOrNull() ?: 0.0,
