@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.os.Environment
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -98,7 +99,7 @@ class DownloadsRepository @Inject constructor(
         calls.remove(key)?.cancel()
         jobs.remove(key)?.cancel()
         val file = File(download.path)
-        val job = scope.launch(Dispatchers.IO) {
+        val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             try {
                 val url = try {
                     if (source.type == "stalker") Stalker.resolve(source, download.item)
@@ -111,10 +112,11 @@ class DownloadsRepository @Inject constructor(
                 runDownload(download, url, file, wifiOnly)
             } finally {
                 // An older job must never remove the newer job registered for this same item.
-                jobs.remove(key, coroutineContext[Job])
+                coroutineContext[Job]?.let { jobs.remove(key, it) }
             }
         }
         jobs[key] = job
+        job.start()
     }
 
     fun pause(download: Download) {
