@@ -321,8 +321,13 @@ class AppVM @Inject constructor(
             page.map(::displayItem)
         }
 
-    suspend fun hasCatalogSnapshot(source: Source, kind: String): Boolean =
-        runCatching { catalogPagingSource.hasSnapshot(source, kind) }.getOrDefault(false)
+    suspend fun hasCatalogSnapshot(source: Source, kind: String): Boolean = try {
+        catalogPagingSource.hasSnapshot(source, kind)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
 
     suspend fun hasCatalogSnapshots(source: Source, kinds: List<String>): Boolean =
         kinds.all { hasCatalogSnapshot(source, it) }
@@ -514,6 +519,8 @@ class AppVM @Inject constructor(
                         text(R.string.account_expires, date, days)
                     }
                 } else text(R.string.error_expiry_not_provided)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 accountExpiry[key] = text(R.string.error_account_expiry)
                 accountStatus[key] = e.message ?: text(R.string.error_connection)
@@ -531,7 +538,7 @@ class AppVM @Inject constructor(
                 } else {
                     // Read only the first few KB: playlists can be tens of MB and the test must stay fast.
                     val playlistDir = java.io.File(getApplication<Application>().filesDir, "playlists")
-        val head = Net.stream(s.url.trim(), 60, allowedPlaylistDir = playlistDir) { rd ->
+                    val head = Net.stream(s.url.trim(), 60, allowedPlaylistDir = playlistDir) { rd ->
                         val buf = CharArray(8192)
                         val n = rd.read(buf)
                         if (n > 0) String(buf, 0, n) else ""
@@ -539,6 +546,8 @@ class AppVM @Inject constructor(
                     if (!head.contains("#EXTM3U") && !head.contains("#EXTINF")) throw java.io.IOException(text(R.string.error_m3u_invalid))
                 }
                 done(null)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 done(e.message ?: text(R.string.error_unknown))
             }
@@ -1631,6 +1640,8 @@ class AppVM @Inject constructor(
                     }
                 }
                 message = text(R.string.message_backup_saved, sourceCount(sources.size))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 message = text(R.string.error_backup_save, e.message ?: text(R.string.error_unknown))
             }
@@ -1646,6 +1657,8 @@ class AppVM @Inject constructor(
                         ?: throw IOException(text(R.string.error_file_open))
                 }
                 if (BackupCrypto.isEncrypted(txt)) pendingEncryptedBackup = txt else restoreBackup(txt)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 message = text(R.string.error_backup_restore, e.message ?: text(R.string.error_unknown))
             }
