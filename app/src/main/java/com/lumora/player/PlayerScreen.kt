@@ -784,10 +784,11 @@ private fun applySubtitleFile(player: androidx.media3.exoplayer.ExoPlayer, video
             .setMimeType(mime).setLanguage("und").setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT).build()
         val item = androidx.media3.common.MediaItem.Builder().setUri(splitStreamHeaders(videoUrl).url).setSubtitleConfigurations(listOf(config)).build()
         val position = player.currentPosition
-        val wasPlaying = player.isPlaying
+        // isPlaying is false during buffering; playWhenReady preserves the user's intent.
+        val shouldResume = player.playWhenReady
         player.replaceMediaItem(player.currentMediaItemIndex.coerceAtLeast(0), item)
         player.seekTo(position)
-        player.playWhenReady = wasPlaying
+        player.playWhenReady = shouldResume
         null
     } catch (e: Exception) {
         e.message ?: "unknown error"
