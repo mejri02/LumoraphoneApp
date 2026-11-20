@@ -15,6 +15,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.Call
 import okhttp3.Request
@@ -63,12 +64,16 @@ class DownloadsRepository @Inject constructor(
     private val jobs = ConcurrentHashMap<String, Job>()
     private val calls = ConcurrentHashMap<String, Call>()
     private val paused = ConcurrentHashMap.newKeySet<String>()
+    private val stateLock = Any()
 
     fun load(): MutableList<Download> = storage.downloads()
 
     fun save(downloads: List<Download>) {
-        storage.saveDownloads(downloads)
-        _downloads.value = downloads.toList()
+        synchronized(stateLock) {
+            val snapshot = downloads.toList()
+            storage.saveDownloads(snapshot)
+            _downloads.value = snapshot
+        }
     }
 
     fun directory(): File =
@@ -135,10 +140,12 @@ class DownloadsRepository @Inject constructor(
         jobs.remove(key)?.cancel()
         paused.remove(key)
         _downloads.value.firstOrNull { it.item.key == key }?.let { runCatching { File(it.path).delete() } }
-        val next = _downloads.value.filterNot { it.item.key == key }
-        storage.saveDownloads(next)
-        _downloads.value = next
-        _info.value = _info.value - key
+        synchronized(stateLock) {
+            val next = _downloads.value.filterNot { it.item.key == key }
+            storage.saveDownloads(next)
+            _downloads.value = next
+            _info.update { it - key }
+        }
     }
 
     fun cancelAll() {
@@ -258,17 +265,23 @@ class DownloadsRepository @Inject constructor(
 
     private fun publish(key: String, value: DlInfo) {
         if (paused.contains(key) && !value.paused) return
-        if (_downloads.value.any { it.item.key == key }) _info.value = _info.value + (key to value)
+        if (_downloads.value.any { it.item.key == key }) {
+            _info.update { current -> current + (key to value) }
+        }
     }
 
     private fun finish(download: Download, size: Long) {
         val key = download.item.key
         paused.remove(key)
-        val next = _downloads.value.map { item ->
-            if (item.item.key == key) item.copy(total = size, done = true) else item
+        synchronized(stateLock) {
+            val next = _downloads.value.map { item ->
+                if (item.item.key == key) item.copy(total = size, done = true) else item
+            }
+            storage.saveDownloads(next)
+            _downloads.value = next
+            _info.update { current ->
+                current + (key to DlInfo("Ready offline", 100, size, size, true, false))
+            }
         }
-        storage.saveDownloads(next)
-        _downloads.value = next
-        _info.value = _info.value + (key to DlInfo("Ready offline", 100, size, size, true, false))
     }
 }
