@@ -51,7 +51,9 @@ object BackupCrypto {
         val salt = unhex(lines[2])
         val iv = unhex(lines[3])
         val ct = unhex(lines[4])
-        if (iv.size != 12) throw IOException("The backup file is damaged")
+        if (salt.size != 16 || iv.size != 12 || ct.size < 16) {
+            throw IOException("The backup file is damaged")
+        }
         return try {
             val c = Cipher.getInstance("AES/GCM/NoPadding")
             c.init(Cipher.DECRYPT_MODE, key(password, salt, iterations), GCMParameterSpec(128, iv))
