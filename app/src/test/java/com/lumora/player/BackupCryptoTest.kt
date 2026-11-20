@@ -50,4 +50,15 @@ class BackupCryptoTest {
             assertEquals("The backup file is damaged", e.message)
         }
     }
+    @Test fun malformedSaltAndNonceLengthsAreRejected() {
+        val lines = BackupCrypto.encrypt(sample, "pw").lines().toMutableList()
+        lines[2] = "00"
+        try {
+            BackupCrypto.decrypt(lines.joinToString("\n"), "pw")
+            fail("expected IOException")
+        } catch (e: IOException) {
+            assertEquals("The backup file is damaged", e.message)
+        }
+    }
+
 }
