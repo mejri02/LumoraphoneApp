@@ -21,7 +21,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -301,10 +300,11 @@ class RoomCatalogStorage @Inject constructor(
         runCatching { migrateLegacyCatalogs() }.onFailure { roomUnavailable.set(true) }
     }
 
-    override fun time(sourceKey: String, kind: String): Long {
-        if (roomUnavailable.get() || !migration.isCompleted) return fallbackTime(sourceKey, kind)
+    override suspend fun time(sourceKey: String, kind: String): Long {
+        migration.join()
+        if (roomUnavailable.get()) return fallbackTime(sourceKey, kind)
         return runCatching {
-            runBlocking(Dispatchers.IO) { database.catalogDao().snapshotTime(sourceKey, kind) ?: 0L }
+            database.catalogDao().snapshotTime(sourceKey, kind) ?: 0L
         }.getOrElse {
             roomUnavailable.set(true)
             fallbackTime(sourceKey, kind)
