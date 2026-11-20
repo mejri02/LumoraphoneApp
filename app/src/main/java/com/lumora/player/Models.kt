@@ -75,14 +75,14 @@ data class Item(
         .put("logo", logo).put("kind", kind).put("ext", ext).put("url", url).put("srcId", srcId)
         .put("season", season).put("num", num).put("added", added)
         // "NaN".toDoubleOrNull() is NaN and JSONObject.put throws on it, which would crash saving a favorite.
-        .put("rating", if (rating.isFinite()) rating else 0.0)
+        .put("rating", normalizedRating(rating))
         .put("plot", plot).put("info", info).put("parent", parent).put("cmd", cmd)
 
     companion object {
         fun from(o: JSONObject) = Item(
             o.optString("id"), o.optString("name"), o.optString("group"), o.optString("logo"),
             o.optString("kind", "live"), o.optString("ext"), o.optString("url"), o.optString("srcId"),
-            o.optInt("season"), o.optInt("num"), o.optLong("added"), o.optDouble("rating", 0.0),
+            o.optInt("season"), o.optInt("num"), o.optLong("added"), normalizedRating(o.optDouble("rating", 0.0)),
             o.optString("plot"), o.optString("info"), o.optString("parent"), o.optString("cmd")
         )
     }
@@ -563,3 +563,8 @@ object Store {
         )
     }
 }
+
+
+/** IPTV providers occasionally return NaN/Infinity ratings, which SQLite and sort order handle poorly. */
+internal fun normalizedRating(value: Double): Double =
+    value.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
