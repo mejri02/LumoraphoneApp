@@ -8,6 +8,7 @@ on:
       - "baselineprofile/**"
       - "app/build.gradle.kts"
       - ".github/workflows/macrobenchmark.yml"
+      - ".github/scripts/**"
   workflow_dispatch:
   schedule:
     - cron: "0 4 * * 1"
