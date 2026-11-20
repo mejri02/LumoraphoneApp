@@ -49,7 +49,12 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           script: |
             set -euo pipefail
-            gradle :baselineprofile:connectedDebugAndroidTest :app:generateBaselineProfile --no-daemon
+            # Use the non-debuggable benchmark variant created by the Baseline Profile plugin.
+            # First collect the profile, then run the Macrobenchmark cases in benchmark mode.
+            adb shell settings put system system_locales en-US
+            adb shell am broadcast -a android.intent.action.LOCALE_CHANGED
+            gradle :app:generateBaselineProfile --no-daemon
+            gradle :baselineprofile:connectedBenchmarkAndroidTest --no-daemon
 
       - name: Upload benchmark and profile outputs
         if: always()
