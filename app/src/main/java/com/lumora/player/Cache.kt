@@ -74,8 +74,8 @@ object CatalogCache {
                     w.write(
                         listOf(
                             clean(it.id), clean(it.name), clean(it.group), clean(it.logo), it.kind, clean(it.ext),
-                            if (it.url == it.id) "@" else clean(it.url), it.srcId, it.season.toString(), it.num.toString(),
-                            it.added.toString(), it.rating.toString().replace(',', '.'), clean(it.cmd)
+                            if (it.url == it.id) "@" else clean(it.url), clean(it.srcId), it.season.toString(), it.num.toString(),
+                            it.added.toString(), normalizedRating(it.rating).toString(), clean(it.cmd)
                         ).joinToString("\t")
                     )
                     w.newLine()
