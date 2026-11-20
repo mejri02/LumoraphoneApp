@@ -147,6 +147,14 @@ class PlayerController @Inject constructor(
      */
     fun switchMediaItem(player: ExoPlayer, req: PlayReq) {
         val target = splitStreamHeaders(req.url)
+        // A manual audio-track choice belongs to the previous channel. Media3 keeps track
+        // overrides when setMediaItem() is used for zapping; a stale group/index can select
+        // a missing or silent track on the next Stalker channel. Restore automatic audio
+        // selection for every live channel change.
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            .build()
         player.setMediaItem(
             MediaItem.Builder()
                 .setUri(target.url)
