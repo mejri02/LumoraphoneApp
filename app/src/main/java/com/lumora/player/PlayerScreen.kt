@@ -105,6 +105,7 @@ fun PlayerPane(
     var audioTick by remember { mutableIntStateOf(0) }
     var showGuide by remember { mutableStateOf(false) }
     var showChannelList by remember { mutableStateOf(false) }
+    val channelListState = androidx.compose.foundation.lazy.rememberLazyListState()
     var temporarySpeed by remember { mutableStateOf(false) }
     var previousSpeed by remember { mutableFloatStateOf(1f) }
     var programmes by remember(req.url) { mutableStateOf<List<Programme>>(emptyList()) }
@@ -561,11 +562,18 @@ fun PlayerPane(
             }
         }
 
+        val channels = vm.playList.toList()
+        val currentKey = req.item?.key
+        LaunchedEffect(showChannelList, currentKey, channels) {
+            if (showChannelList) {
+                val selectedIndex = channels.indexOfFirst { it.key == currentKey }
+                if (selectedIndex >= 0) channelListState.scrollToItem(selectedIndex + 1)
+            }
+        }
         if (showChannelList && live) {
-            val channels = vm.playList.toList()
-            val currentKey = req.item?.key
             androidx.compose.foundation.lazy.LazyColumn(
-                Modifier.align(Alignment.CenterEnd).fillMaxHeight(0.82f).widthIn(max = 320.dp)
+                state = channelListState,
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(0.82f).widthIn(max = 320.dp)
                     .padding(end = 12.dp).clip(RoundedCornerShape(18.dp))
                     .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
                     .padding(8.dp),
