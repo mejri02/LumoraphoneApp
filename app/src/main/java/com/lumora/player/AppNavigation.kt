@@ -473,7 +473,14 @@ fun Root(vm: AppVM) {
                             // Keep the detail destination stable so the player surface is never
                             // disposed and recreated for every channel.
                             val item = currentDetail?.takeIf {
-                                it.key == route.itemKey || it.key == vm.playing?.item?.key
+                                it.key == route.itemKey ||
+                                    it.key == vm.playing?.item?.key ||
+                                    // While a Stalker channel's create_link request is pending,
+                                    // detail already points at the next channel but playing still
+                                    // points at the previous one. Keep the same-source live screen
+                                    // composed so the PlayerView/surface is not removed in between.
+                                    (it.kind == "live" && vm.playing?.kind == "live" &&
+                                        it.srcId == vm.playing?.src?.id)
                             }
                             if (item != null) {
                                 DetailScreen(
