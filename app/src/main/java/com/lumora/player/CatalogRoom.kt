@@ -15,6 +15,7 @@ import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Room
 import androidx.room.Transaction
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -303,9 +304,11 @@ class RoomCatalogStorage @Inject constructor(
     override suspend fun time(sourceKey: String, kind: String): Long {
         migration.join()
         if (roomUnavailable.get()) return fallbackTime(sourceKey, kind)
-        return runCatching {
+        return try {
             database.catalogDao().snapshotTime(sourceKey, kind) ?: 0L
-        }.getOrElse {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
             roomUnavailable.set(true)
             fallbackTime(sourceKey, kind)
         }
@@ -314,7 +317,7 @@ class RoomCatalogStorage @Inject constructor(
     override suspend fun read(sourceKey: String, kind: String): List<Item>? {
         migration.join()
         if (roomUnavailable.get()) return fallbackRead(sourceKey, kind)
-        return runCatching {
+        return try {
             val dao = database.catalogDao()
             val cached = dao.items(sourceKey, kind)
             if (cached.isNotEmpty() || dao.snapshotTime(sourceKey, kind) != null) {
@@ -322,7 +325,9 @@ class RoomCatalogStorage @Inject constructor(
             } else {
                 fallbackRead(sourceKey, kind)
             }
-        }.getOrElse {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
             roomUnavailable.set(true)
             fallbackRead(sourceKey, kind)
         }
@@ -335,11 +340,13 @@ class RoomCatalogStorage @Inject constructor(
             cache.writeFallback(sourceKey, kind, items)
             return
         }
-        runCatching {
+        try {
             val timestamp = System.currentTimeMillis()
             database.catalogDao().replace(sourceKey, kind, items.map { it.toCatalogEntity(sourceKey) }, timestamp)
             cache.writeFallback(sourceKey, kind, items)
-        }.onFailure {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
             roomUnavailable.set(true)
             cache.write(sourceKey, kind, items)
             cache.writeFallback(sourceKey, kind, items)
