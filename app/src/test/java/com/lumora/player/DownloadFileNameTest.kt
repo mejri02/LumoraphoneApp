@@ -31,4 +31,9 @@ class DownloadFileNameTest {
 
         assertTrue(name.endsWith(".mkv"))
     }
+    @Test fun playlistFileNameCannotEscapeItsDirectory() {
+        assertTrue(playlistFileName("abc-123").matches(Regex("[A-Za-z0-9_-]+\\.m3u")))
+        assertTrue(playlistFileName("../../private").matches(Regex("[a-f0-9]{24}\\.m3u")))
+    }
+
 }
