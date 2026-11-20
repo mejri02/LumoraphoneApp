@@ -189,6 +189,7 @@ object Stalker {
                 val recovered = LinkedHashMap<String, JSONObject>()
                 var page = 1
                 var pageLimit = 1
+                val seenPages = HashSet<String>()
                 while (page <= pageLimit && page <= 400) {
                     val response = try {
                         call(s, mapOf(
@@ -280,6 +281,7 @@ object Stalker {
             val out = LinkedHashMap<String, Item>()
             var page = 1
             var pageLimit = 400
+            val seenPages = HashSet<String>()
             while (page <= pageLimit) {
                 val response = call(
                     s,
@@ -294,7 +296,10 @@ object Stalker {
                     }
                 }
                 if (pageRows.isEmpty()) break
-                val before = out.size
+                val pageSignature = pageRows.joinToString("\u001f") {
+                    field(it, "id", "movie_id", "series_id")
+                }
+                if (!seenPages.add(pageSignature)) break
                 pageRows.forEach { c ->
                     val id = field(c, "id", "movie_id", "series_id")
                     if (id.isBlank()) return@forEach
@@ -309,8 +314,6 @@ object Stalker {
                         rating = normalizedRating(field(c, "rating_imdb", "rating").toDoubleOrNull() ?: 0.0),
                         plot = field(c, "description", "plot"), cmd = field(c, "cmd", "url")))
                 }
-                // Some portals ignore the page argument. Stop if a page adds no new entries.
-                if (out.size == before) break
                 page++
             }
             out.values.toList()
