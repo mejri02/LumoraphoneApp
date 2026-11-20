@@ -54,6 +54,8 @@ object M3u {
                 ext = extensionOf(streamUrl),
                 group = groupName(p.group.ifBlank { pendingGroup })
             )
+            // #EXTGRP applies to the next media entry only; do not leak it to later channels.
+            pendingGroup = ""
             when (kind) {
                 "live" -> live.add(item)
                 "series" -> series.add(item)
