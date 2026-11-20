@@ -140,12 +140,19 @@ fun PlayerPane(
         if (!show) runCatching { focus.requestFocus() }
     }
 
-    LaunchedEffect(exo) {
-        while (true) {
+    LaunchedEffect(exo, isPlaying, live) {
+        if (live) {
+            // Live streams have no seek bar; avoid waking/recomposing the whole player twice per second.
+            pos = 0L
+            dur = 0L
+            return@LaunchedEffect
+        }
+        do {
             pos = exo.currentPosition
             dur = exo.duration.coerceAtLeast(0L)
+            if (!isPlaying) break
             delay(500)
-        }
+        } while (true)
     }
 
     LaunchedEffect(show, isPlaying, tick, drag) {
