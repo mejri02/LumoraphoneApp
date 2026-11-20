@@ -1673,6 +1673,8 @@ class AppVM @Inject constructor(
                 val plain = withContext(Dispatchers.Default) { BackupCrypto.decrypt(enc, password) }
                 pendingEncryptedBackup = null
                 restoreBackup(plain)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 message = text(R.string.error_backup_restore, e.message ?: text(R.string.error_unknown))
             }
