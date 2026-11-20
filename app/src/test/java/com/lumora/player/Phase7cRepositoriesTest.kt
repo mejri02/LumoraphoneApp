@@ -3,8 +3,8 @@ package com.lumora.player
 import android.app.Application
 import android.content.Context
 import app.cash.turbine.test
-import io.mockk.every
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
