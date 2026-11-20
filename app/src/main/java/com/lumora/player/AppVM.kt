@@ -1699,11 +1699,10 @@ class AppVM @Inject constructor(
         }
         restoreDownloads()
         viewModelScope.launch {
-            var n = 0
             while (true) {
-                delay(1000L)
-                n++
-                if (n % 5 == 0 && isPlaying) saveCurrentProgress()
+                // Progress persistence and notification counts do not need a one-second wake-up.
+                delay(5_000L)
+                if (isPlaying) saveCurrentProgress()
                 DownloadService.sync(getApplication(), downloadsRepository.activeCount())
             }
         }
