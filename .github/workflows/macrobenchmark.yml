@@ -41,6 +41,9 @@ jobs:
           gradle-version: "8.14.4"
 
       - name: Run macrobenchmarks and generate baseline profile
+        # GitHub-hosted Linux runners may lack KVM; explicitly allow Android Emulator's TCG fallback.
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
