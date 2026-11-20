@@ -551,7 +551,7 @@ class AppVM @Inject constructor(
         return loading[loadKey(s, kind)] == true
     }
 
-    private fun stale(s: Source, kind: String): Boolean {
+    private suspend fun stale(s: Source, kind: String): Boolean {
         return catalogRepository.isStale(s, kind, refreshHours)
     }
 
@@ -561,10 +561,10 @@ class AppVM @Inject constructor(
         val key = loadKey(s, kind)
         if (loading[key] == true) return
         val have = catalog.containsKey(kind)
-        if (have && !force && !stale(s, kind)) return
         loading[key] = true
         viewModelScope.launch {
             try {
+                if (have && !force && !stale(s, kind)) return@launch
                 if (!have && !force) {
                     val kinds = if (s.type == "m3u") listOf("live", "vod", "series") else listOf(kind)
                     for (k in kinds) {
@@ -596,8 +596,9 @@ class AppVM @Inject constructor(
                         message = catalogErrors[kind].orEmpty()
                     }
                 }
+            } finally {
+                if (src()?.let(catalogRepository::cacheKey) == catalogRepository.cacheKey(s)) loading[key] = false
             }
-            if (src()?.let(catalogRepository::cacheKey) == catalogRepository.cacheKey(s)) loading[key] = false
         }
     }
 
