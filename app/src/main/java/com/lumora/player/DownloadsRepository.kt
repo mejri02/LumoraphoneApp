@@ -87,13 +87,14 @@ class DownloadsRepository @Inject constructor(
     fun isOnWifi(): Boolean {
         return try {
             val cm = application.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return true
+                ?: return false
             val network = cm.activeNetwork ?: return false
             val capabilities = cm.getNetworkCapabilities(network) ?: return false
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                 capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
         } catch (_: Exception) {
-            true
+            // Wi-Fi-only is a user data-saving choice: if network type cannot be verified, fail closed.
+            false
         }
     }
 
