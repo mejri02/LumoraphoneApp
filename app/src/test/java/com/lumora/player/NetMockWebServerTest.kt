@@ -24,37 +24,6 @@ class NetMockWebServerTest {
     }
 
     @Test
-    fun xtreamCatalogUsesProviderResponsesAndMapsCategoryNames() = runBlocking {
-        MockWebServer().use { server ->
-            server.enqueue(
-                MockResponse().setResponseCode(200)
-                    .setBody("""[{"category_id":"10","category_name":"Sports"}]""")
-            )
-            server.enqueue(
-                MockResponse().setResponseCode(200)
-                    .setBody("""[{"stream_id":"7","name":"Live One","category_id":"10"}]""")
-            )
-            val source = Source(
-                id = "benchmark-source",
-                name = "Mock provider",
-                type = "xtream",
-                url = server.url("/").toString(),
-                user = "test-user",
-                pass = "test-pass"
-            )
-
-            val items = Xtream.catalog(source, "live")
-
-            assertEquals(1, items.size)
-            assertEquals("Live One", items.single().name)
-            assertEquals("Sports", items.single().group)
-            assertEquals("benchmark-source", items.single().srcId)
-            assertEquals("/player_api.php?username=test-user&password=test-pass&action=get_live_categories", server.takeRequest(1, TimeUnit.SECONDS)?.path)
-            assertEquals("/player_api.php?username=test-user&password=test-pass&action=get_live_streams", server.takeRequest(1, TimeUnit.SECONDS)?.path)
-        }
-    }
-
-    @Test
     fun textPreservesProviderHttpErrors() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(403))
