@@ -22,7 +22,11 @@ object M3u {
         parse(text.lineSequence(), srcId)
 
     /** Streaming overload: playlists can be huge, so the text never has to be in memory at once. */
-    fun parse(lines: Sequence<String>, srcId: String): Triple<List<Item>, List<Item>, List<Item>> {
+    fun parse(
+        lines: Sequence<String>,
+        srcId: String,
+        checkActive: () -> Unit = {}
+    ): Triple<List<Item>, List<Item>, List<Item>> {
         val live = ArrayList<Item>()
         val vod = ArrayList<Item>()
         val series = ArrayList<Item>()
@@ -65,6 +69,7 @@ object M3u {
         }
 
         for (raw in lines) {
+            checkActive()
             val line = raw.trim().removePrefix("\uFEFF")
             when {
                 line.isEmpty() -> {}
