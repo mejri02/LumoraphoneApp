@@ -1,12 +1,13 @@
 package com.lumora.player
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -69,14 +70,10 @@ object Net {
 
     /** Shared HTTP path; internal overload allows deterministic MockWebServer coverage. */
     internal suspend fun textWithClient(url: String, httpClient: OkHttpClient): String = withContext(Dispatchers.IO) {
-        val call = httpClient.newCall(request(url))
-        val cancellation = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-            if (cause is CancellationException) call.cancel()
-        }
         try {
-            call.execute().use { r ->
+            httpClient.executeCancellable(request(url)) { r ->
                 if (!r.isSuccessful) throw IOException(httpMsg(r.code))
-                val body = r.body ?: return@use ""
+                val body = r.body ?: return@executeCancellable ""
                 val src = body.source()
                 src.request(MAX_TEXT_BYTES + 1)
                 if (src.buffer.size > MAX_TEXT_BYTES) throw IOException("Response too large")
@@ -85,8 +82,6 @@ object Net {
         } catch (e: IOException) {
             if (isServerMessage(e)) throw e
             throw IOException(friendly(e))
-        } finally {
-            cancellation?.dispose()
         }
     }
 
@@ -111,12 +106,8 @@ object Net {
                 throw IOException("Invalid URL")
             }
         }
-        val call = clientFor(readSec).newCall(request(url))
-        val cancellation = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-            if (cause is CancellationException) call.cancel()
-        }
         try {
-            call.execute().use { r ->
+            clientFor(readSec).executeCancellable(request(url)) { r ->
                 if (!r.isSuccessful) throw IOException(httpMsg(r.code))
                 val body = r.body ?: throw IOException("Invalid response from server")
                 block(body.charStream().buffered(64 * 1024))
@@ -124,8 +115,42 @@ object Net {
         } catch (e: IOException) {
             if (isServerMessage(e) || e.message == "Invalid response from server") throw e
             throw IOException(friendly(e))
-        } finally {
-            cancellation?.dispose()
+        }
+    }
+
+
+    /**
+     * Uses OkHttp's async dispatcher with a cancellable continuation. Cancelling a catalog load
+     * immediately cancels the socket instead of leaving a blocking execute() running until timeout.
+     */
+    private suspend fun <T> OkHttpClient.executeCancellable(
+        request: Request,
+        block: (Response) -> T
+    ): T = suspendCancellableCoroutine { continuation ->
+        val call = newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        try {
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, error: IOException) {
+                    if (continuation.isActive) continuation.resumeWith(Result.failure(error))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (!continuation.isActive) {
+                        response.close()
+                        return
+                    }
+                    val result = try {
+                        response.use(block)
+                    } catch (error: Throwable) {
+                        if (continuation.isActive) continuation.resumeWith(Result.failure(error))
+                        return
+                    }
+                    if (continuation.isActive) continuation.resumeWith(Result.success(result))
+                }
+            })
+        } catch (error: Throwable) {
+            if (continuation.isActive) continuation.resumeWith(Result.failure(error))
         }
     }
 
