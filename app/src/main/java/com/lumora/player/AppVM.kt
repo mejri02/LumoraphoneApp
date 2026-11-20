@@ -19,6 +19,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -273,11 +274,11 @@ class AppVM @Inject constructor(
         val sourceId: String,
         val customization: Int,
         val editorEnabled: Boolean,
-        val result: List<Item>
+        val result: ImmutableList<Item>
     )
     private val visibleItemsCache = mutableMapOf<String, VisibleItemsCache>()
 
-    fun visibleItems(kind: String): List<Item> {
+    fun visibleItems(kind: String): ImmutableList<Item> {
         val raw = catalog[kind].orEmpty()
         val enabled = playlistEditorOn
         visibleItemsCache[kind]?.let { cached ->
@@ -292,12 +293,13 @@ class AppVM @Inject constructor(
         // Bulk lookup avoids a SharedPreferences read and SHA-256 calculation for every item
         // when the user has not renamed any playlist entries.
         val names = if (enabled) Store.renamedItems(filtered) else emptyMap()
-        val result = if (names.isEmpty()) filtered else filtered.map { item ->
-            names[item.key]?.let { item.copy(name = it) } ?: item
+        // Keep the immutable type visible to Compose's stability analysis. Convert exactly once;
+        // do not create a mutable List snapshot and then copy that snapshot a second time.
+        val immutableResult: ImmutableList<Item> = if (names.isEmpty()) {
+            filtered.toPersistentList()
+        } else {
+            filtered.map { item -> names[item.key]?.let { item.copy(name = it) } ?: item }.toPersistentList()
         }
-        // Cache a structurally immutable snapshot so UI consumers cannot mutate a shared catalog
-        // list behind Compose's state observation.
-        val immutableResult = result.toPersistentList()
         visibleItemsCache[kind] = VisibleItemsCache(raw, activeSrc, customizationVersion, enabled, immutableResult)
         return immutableResult
     }
