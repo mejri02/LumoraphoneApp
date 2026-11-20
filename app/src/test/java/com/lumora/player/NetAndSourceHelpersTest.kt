@@ -15,9 +15,12 @@ class NetAndSourceHelpersTest {
         val ok = java.io.File(dir, "abc.m3u").apply { writeText("#EXTM3U") }
         val wrongName = java.io.File(dir, "abc.xml").apply { writeText("x") }
         val wrongDir = tmp.newFile("secret.m3u")
-        assertTrue(Net.isImportedPlaylist(ok))
-        assertFalse(Net.isImportedPlaylist(wrongName))
-        assertFalse(Net.isImportedPlaylist(wrongDir))
+        val nestedPlaylistDir = tmp.newFolder("nested").resolve("playlists").apply { mkdirs() }
+        val nested = java.io.File(nestedPlaylistDir, "outside.m3u").apply { writeText("secret") }
+        assertTrue(Net.isImportedPlaylist(ok, dir))
+        assertFalse(Net.isImportedPlaylist(wrongName, dir))
+        assertFalse(Net.isImportedPlaylist(wrongDir, dir))
+        assertFalse(Net.isImportedPlaylist(nested, dir))
     }
 
     @Test fun httpMessages() {
