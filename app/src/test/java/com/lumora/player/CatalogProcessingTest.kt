@@ -68,4 +68,11 @@ class CatalogProcessingTest {
             assertEquals(expected, gridCatalogItems(items, sort, limit = 37))
         }
     }
+    @Test
+    fun nonFiniteProviderRatingsAreNormalizedBeforeSortingAndStorage() {
+        assertEquals(0.0, normalizedRating(Double.NaN), 0.0)
+        assertEquals(0.0, normalizedRating(Double.POSITIVE_INFINITY), 0.0)
+        assertEquals(8.5, normalizedRating(8.5), 0.0)
+    }
+
 }
