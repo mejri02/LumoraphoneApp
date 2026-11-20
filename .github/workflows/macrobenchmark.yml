@@ -23,7 +23,7 @@ concurrency:
 jobs:
   macrobenchmark:
     name: Macrobenchmark on Android emulator
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - name: Checkout source
@@ -46,7 +46,9 @@ jobs:
           api-level: 35
           arch: x86_64
           target: google_apis
-          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data
+          disable-animations: true
+          emulator-boot-timeout: 900
           script: bash .github/scripts/run-macrobenchmark.sh
 
       - name: Upload benchmark and profile outputs
