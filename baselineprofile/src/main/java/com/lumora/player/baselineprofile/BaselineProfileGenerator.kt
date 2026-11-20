@@ -2,6 +2,9 @@ package com.lumora.player.baselineprofile
 
 import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -12,10 +15,19 @@ class BaselineProfileGenerator {
     val baselineProfileRule = BaselineProfileRule()
 
     @Test
-    fun startup() {
+    fun startupAndCatalogNavigation() {
         baselineProfileRule.collect("com.lumora.player") {
             pressHome()
             startActivityAndWait()
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            device.findObject(By.text("Catalog"))?.click()
+            device.waitForIdle()
+            val width = device.displayWidth
+            val height = device.displayHeight
+            repeat(4) {
+                device.swipe(width / 2, height * 3 / 4, width / 2, height / 3, 18)
+                device.waitForIdle()
+            }
         }
     }
 }
