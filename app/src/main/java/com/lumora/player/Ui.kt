@@ -475,6 +475,7 @@ fun PosterGrid(
         }
     }
     val progressByKey = remember(vm.progress.toList()) { vm.progress.associateBy { it.item.key } }
+    val favoriteKeys = remember(vm.favs.toList()) { vm.favs.mapTo(HashSet()) { it.key } }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minTile),
         modifier = modifier.fillMaxSize().restoreChildFocus(),
@@ -488,7 +489,7 @@ fun PosterGrid(
                 item = item,
                 modifier = Modifier.animateItem(),
                 progress = if (prog != null && prog.dur > 0) (prog.pos.toFloat() / prog.dur.toFloat()).coerceIn(0f, 1f) else -1f,
-                fav = vm.isFav(item),
+                fav = item.key in favoriteKeys,
                 dl = vm.dlInfo[item.key],
                 onClick = { navigator.openItem(item, true) },
                 onLong = { vm.actionItem = item }
@@ -511,6 +512,7 @@ fun PagingPosterGrid(
     }
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val progressByKey = remember(vm.progress.toList()) { vm.progress.associateBy { it.item.key } }
+    val favoriteKeys = remember(vm.favs.toList()) { vm.favs.mapTo(HashSet()) { it.key } }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minTile),
         modifier = modifier.fillMaxSize().restoreChildFocus(),
@@ -532,7 +534,7 @@ fun PagingPosterGrid(
                 } else {
                     -1f
                 },
-                fav = vm.isFav(item),
+                fav = item.key in favoriteKeys,
                 dl = vm.dlInfo[item.key],
                 onClick = { navigator.openItem(item, true) },
                 onLong = { vm.actionItem = item }
