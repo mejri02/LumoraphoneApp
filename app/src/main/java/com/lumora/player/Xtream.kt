@@ -2,6 +2,7 @@ package com.lumora.player
 
 import android.util.JsonReader
 import android.util.JsonToken
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -136,7 +137,10 @@ object Xtream {
                     r.endArray()
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
+            // Category metadata is optional; keep the streams usable as Uncategorized if unavailable.
         }
         val keep = setOf(
             "category_id", "name", "stream_id", "stream_icon", "added", "container_extension",
