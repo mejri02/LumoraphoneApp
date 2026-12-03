@@ -32,7 +32,7 @@ class TvLinkHmacTest {
     @Test
     fun syncHmacMatchesTvVector() {
         val msgsJson =
-            "[{\\\"seq\\\":1,\\\"m\\\":{\\\"lumora\\\":1,\\\"op\\\":\\\"hello\\\",\\\"id\\\":\\\"ml3x9z1\\\",\\\"ts\\\":1796314559000,\\\"device\\\":\\\"phone\\\",\\\"name\\\":\\\"Lumora Phone\\\"}},{\\\"seq\\\":2,\\\"m\\\":{\\\"lumora\\\":1,\\\"op\\\":\\\"key\\\",\\\"id\\\":\\\"ml3x9z2\\\",\\\"ts\\\":1796314559100,\\\"key\\\":\\\"up\\\"}}]"
+            """[{"seq":1,"m":{"lumora":1,"op":"hello","id":"ml3x9z1","ts":1796314559000,"device":"phone","name":"Lumora Phone"}},{"seq":2,"m":{"lumora":1,"op":"key","id":"ml3x9z2","ts":1796314559100,"key":"up"}}]"""
         val sig = TvLink.hmacSha256Hex(secret, "lumora-sync|$tvId|ml3x9abc|$msgsJson")
         assertEquals("9dab362762b97baee201cef25c1d65e1fec941060b7053671f732ab07c5bea00", sig)
     }
@@ -40,14 +40,14 @@ class TvLinkHmacTest {
     @Test
     fun syncHmacWithSlashInMessageMatchesTvVector() {
         val msgsJson =
-            "[{\\\"seq\\\":3,\\\"m\\\":{\\\"lumora\\\":1,\\\"op\\\":\\\"cast\\\",\\\"id\\\":\\\"ml3x9z3\\\",\\\"ts\\\":1796314559200,\\\"url\\\":\\\"http://192.168.1.10:8080/stream.m3u8\\\",\\\"title\\\":\\\"Test / Café\\\"}}]"
+            """[{"seq":3,"m":{"lumora":1,"op":"cast","id":"ml3x9z3","ts":1796314559200,"url":"http://192.168.1.10:8080/stream.m3u8","title":"Test / Café"}}]"""
         val sig = TvLink.hmacSha256Hex(secret, "lumora-sync|$tvId|ml3x9abc|$msgsJson")
         assertEquals("8d41af273364a27047f9ad139f39ef9e85c01c144508a94af6ff6ab0f8bd5c1e", sig)
     }
 
     @Test
     fun jsJsonDoesNotEscapeSlashesLikeJsonStringify() {
-        // THE trap: org.json escapes '/' as '\/', the TV's JSON.stringify
+        // THE trap: org.json escapes '/' as '\\/', the TV's JSON.stringify
         // does not — the TV re-serializes the parsed msgs and the sig
         // would fail on any message containing a link (cast/source).
         val msg = JSONObject()
@@ -61,7 +61,7 @@ class TvLinkHmacTest {
         val out = TvLink.jsJson(arr)
         assertTrue(
             "jsJson must leave '/' unescaped, got: $out",
-            out.contains("\\"http://192.168.1.10:8080/stream.m3u8\\""),
+            out.contains("\"http://192.168.1.10:8080/stream.m3u8\""),
         )
         assertFalse("jsJson must not contain \\/ , got: $out", out.contains("\\/"))
         assertTrue("jsJson must keep non-ASCII as-is, got: $out", out.contains("Café"))
@@ -78,10 +78,13 @@ class TvLinkHmacTest {
     fun jsJsonMatchesJsonStringifyForKnownCases() {
         // Cases where key order is unambiguous (single-key objects,
         // arrays of primitives) — exact text equality with JSON.stringify.
-        assertEquals("[1,2.5,true,false,null,\"a/b\"]", TvLink.jsJson(JSONArray("[1,2.5,true,false,null,\"a/b\"]")))
+        assertEquals(
+            """[1,2.5,true,false,null,"a/b"]""",
+            TvLink.jsJson(JSONArray("""[1,2.5,true,false,null,"a/b"]""")),
+        )
         assertEquals("[]", TvLink.jsJson(JSONArray()))
         assertEquals("{}", TvLink.jsJson(JSONObject()))
-        assertEquals("{\"a\":1}", TvLink.jsJson(JSONObject().put("a", 1)))
+        assertEquals("""{"a":1}""", TvLink.jsJson(JSONObject().put("a", 1)))
         assertEquals(
             "\"line\\nbreak\\ttab\\\"q\\\"\\\\slash\"",
             TvLink.jsJson("line\nbreak\ttab\"q\"\\slash"),
