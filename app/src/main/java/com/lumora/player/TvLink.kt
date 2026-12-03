@@ -30,7 +30,7 @@ import kotlin.concurrent.withLock
  *   POST /lumora/status?tv=<id>          -> TV status / hello_ack
  */
 object TvLink {
-    data class Tv(val id: String, val name: String)
+    data class Tv(val id: String, val name: String, val secret: String = "")
     data class TvView(val id: String, val label: String, val name: String, val online: Boolean, val active: Boolean, val status: JSONObject?)
     private class Q(val seq: Long, val msg: JSONObject, val at: Long)
 
@@ -90,7 +90,7 @@ object TvLink {
                 for (i in 0 until a.length()) {
                     val t = a.optJSONObject(i) ?: continue
                     val id = t.optString("id")
-                    if (id.isNotEmpty() && tvs.none { it.id == id }) tvs.add(Tv(id, t.optString("name", "TV")))
+                    if (id.isNotEmpty() && tvs.none { it.id == id }) tvs.add(Tv(id, t.optString("name", "TV"), t.optString("secret", "")))
                 }
                 val want = o.optString("active")
                 active = if (tvs.any { it.id == want }) want else tvs.firstOrNull()?.id ?: ""
@@ -101,7 +101,7 @@ object TvLink {
 
     private fun save() {
         val a = JSONArray()
-        tvs.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name)) }
+        tvs.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("secret", it.secret)) }
         Store.putStringNow("pair", JSONObject().put("tvs", a).put("active", active).toString())
     }
 
@@ -119,6 +119,99 @@ object TvLink {
         s = s.replace(Regex("^\\s*lumora[-_ ]?", RegexOption.IGNORE_CASE), "")
             .replace(Regex("[^A-Za-z0-9]"), "").lowercase()
         return if (s.length in 8..40) s else ""
+    }
+
+    /** Returns (tvId, secret) — secret is "" when absent (QR carries &s=<32 hex>). */
+    fun parseLink(input: String): Pair<String, String> {
+        val id = parse(input.trim())
+        if (id.isEmpty()) return "" to ""
+        val sm = Regex("[?&#]s=([0-9a-fA-F]{32})").find(input)
+        return id to (sm?.groupValues?.get(1)?.lowercase() ?: "")
+    }
+
+    /* ---------- pairing secret + HMAC-SHA256 (signed link protocol) ----------
+       The TV trusts only a phone that proves knowledge of the pairing
+       secret shown in its QR code (lumora://pair?t=<id>&s=<secret>).
+       The secret itself is never sent — only HMACs of it travel on the
+       LAN. Without a stored secret the phone answers unsigned and the
+       TV rejects it (fail-closed, intended). */
+    fun hmacSha256Hex(secret: String, message: String): String {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        return mac.doFinal(message.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    }
+
+    private fun secretFor(id: String): String = lock.withLock { tvs.firstOrNull { it.id == id }?.secret ?: "" }
+
+    /** Signature for the ping reply: HMAC(secret, "lumora-ping|<tvid>|<challenge>"). "" when no secret. */
+    fun pingSig(id: String, challenge: String): String {
+        val s = secretFor(id)
+        return if (s.isEmpty()) "" else hmacSha256Hex(s, "lumora-ping|$id|$challenge")
+    }
+
+    /** Signature for the sync reply: HMAC(secret, "lumora-sync|<tvid>|<epoch>|<msgsJson>"). "" when no secret. */
+    fun syncSig(id: String, epoch: String, msgsJson: String): String {
+        val s = secretFor(id)
+        return if (s.isEmpty()) "" else hmacSha256Hex(s, "lumora-sync|$id|$epoch|$msgsJson")
+    }
+
+    /* ---------- JS-compatible JSON serialization (must equal JSON.stringify) ----------
+       org.json escapes '/' as '\/' while the TV's JSON.stringify does
+       not — the TV re-serializes the parsed msgs array and compares the
+       signature over ITS text, so any escaping difference breaks the
+       sync signature whenever a message contains a link. This serializer
+       escapes exactly like JSON.stringify ('/' and non-ASCII left as-is). */
+    fun jsJson(v: Any?): String = when (v) {
+        null, JSONObject.NULL -> "null"
+        is String -> jsString(v)
+        is Boolean -> v.toString()
+        is Number -> jsNumber(v)
+        is JSONObject -> {
+            val sb = StringBuilder("{")
+            var first = true
+            val k = v.keys()
+            while (k.hasNext()) {
+                val key = k.next()
+                if (!first) sb.append(',')
+                first = false
+                sb.append(jsString(key)).append(':').append(jsJson(v.opt(key)))
+            }
+            sb.append('}').toString()
+        }
+        is JSONArray -> {
+            val sb = StringBuilder("[")
+            for (i in 0 until v.length()) {
+                if (i > 0) sb.append(',')
+                sb.append(jsJson(v.opt(i)))
+            }
+            sb.append(']').toString()
+        }
+        else -> jsString(v.toString())
+    }
+
+    private fun jsString(s: String): String {
+        val sb = StringBuilder("\"")
+        for (ch in s) when (ch) {
+            '"' -> sb.append("\\\"")
+            '\\' -> sb.append("\\\\")
+            '\b' -> sb.append("\\b")
+            '\u000C' -> sb.append("\\f")
+            '\n' -> sb.append("\\n")
+            '\r' -> sb.append("\\r")
+            '\t' -> sb.append("\\t")
+            else -> if (ch.code < 0x20) sb.append(String.format("\\u%04x", ch.code)) else sb.append(ch)
+        }
+        return sb.append('"').toString()
+    }
+
+    private fun jsNumber(n: Number): String = when (n) {
+        is Long, is Int, is Short, is Byte -> n.toString()
+        is Double -> if (n == kotlin.math.floor(n) && n.isFinite() && kotlin.math.abs(n) < 1e15) n.toLong().toString() else n.toString()
+        is Float -> {
+            val d = n.toDouble()
+            if (d == kotlin.math.floor(d) && d.isFinite() && kotlin.math.abs(d) < 1e15) d.toLong().toString() else d.toString()
+        }
+        else -> n.toString()
     }
 
     private fun isOnline(id: String) = System.currentTimeMillis() - (seen[id] ?: 0L) < ONLINE_MS
@@ -170,13 +263,19 @@ object TvLink {
         ids.forEach { sendTo(it, "hello", JSONObject().put("device", "phone").put("name", "Lumora Phone")) }
     }
 
-    fun add(input: String, name: String): String {
-        val id = parse(input)
+    fun add(input: String, name: String, secret: String = ""): String {
+        val (id, qrSecret) = parseLink(input)
         if (id.isEmpty()) return ""
+        val typed = secret.lowercase().filter { it in '0'..'9' || it in 'a'..'f' }
+        val useSecret = (if (qrSecret.isNotEmpty()) qrSecret else typed).takeIf { it.length == 32 } ?: ""
         val nm = name.trim().take(30).ifEmpty { "TV" }
         lock.withLock {
             val i = tvs.indexOfFirst { it.id == id }
-            if (i < 0) tvs.add(Tv(id, nm)) else if (name.isNotBlank()) tvs[i] = Tv(id, nm)
+            if (i < 0) tvs.add(Tv(id, nm, useSecret))
+            else {
+                val old = tvs[i]
+                tvs[i] = Tv(id, if (name.isNotBlank()) nm else old.name, if (useSecret.isNotEmpty()) useSecret else old.secret)
+            }
             active = id
         }
         save()
@@ -346,20 +445,25 @@ object TvLink {
         }
         val tv = q["tv"] ?: ""
         val known = lock.withLock { tvs.any { it.id == tv } }
-        val out: JSONObject = when {
-            method == "OPTIONS" -> JSONObject().put("ok", true)
+        val out: String = when {
+            method == "OPTIONS" -> JSONObject().put("ok", true).toString()
             path == "/lumora/ping" -> {
                 if (known) { seen[tv] = System.currentTimeMillis(); emit() }
-                JSONObject().put("lumora", 1).put("phone", true).put("known", known).put("name", "Lumora Phone")
+                val r = JSONObject().put("lumora", 1).put("phone", true).put("known", known).put("name", "Lumora Phone")
+                if (known) {
+                    val sig = pingSig(tv, q["c"] ?: "")
+                    if (sig.isNotEmpty()) r.put("sig", sig)
+                }
+                r.toString()
             }
             path == "/lumora/status" -> {
                 if (known) onTvMessage(tv, body)
-                JSONObject().put("lumora", 1).put("known", known)
+                JSONObject().put("lumora", 1).put("known", known).toString()
             }
             path == "/lumora/sync" -> sync(tv, known, q["ack"]?.toLongOrNull() ?: 0L, q["ep"] ?: "", body)
-            else -> JSONObject().put("lumora", 1).put("error", "not found")
+            else -> JSONObject().put("lumora", 1).put("error", "not found").toString()
         }
-        val bytes = out.toString().toByteArray(Charsets.UTF_8)
+        val bytes = out.toByteArray(Charsets.UTF_8)
         val head = "HTTP/1.1 200 OK\r\n" +
             "Content-Type: application/json; charset=utf-8\r\n" +
             "Access-Control-Allow-Origin: *\r\n" +
@@ -394,9 +498,14 @@ object TvLink {
         }
     }
 
-    private fun sync(id: String, known: Boolean, ackIn: Long, ep: String, body: String): JSONObject {
-        val res = JSONObject().put("lumora", 1).put("known", known).put("epoch", epoch).put("name", "Lumora Phone")
-        if (!known) return res.put("msgs", JSONArray())
+    /* The sync reply is built as RAW text (not via JSONObject): the TV
+       re-serializes the parsed msgs array with JSON.stringify and checks
+       the signature over ITS text, so msgsJson must be embedded literally
+       using the JS-compatible serializer above (org.json would escape '/'
+       as '\/' and break the signature on any link). */
+    private fun sync(id: String, known: Boolean, ackIn: Long, ep: String, body: String): String {
+        if (!known) return JSONObject().put("lumora", 1).put("known", false).put("epoch", epoch)
+            .put("name", "Lumora Phone").put("msgs", JSONArray()).toString()
         onTvMessage(id, body)
         val ack = if (ep == epoch) ackIn else 0L
         val deadline = System.currentTimeMillis() + 8000
@@ -415,6 +524,11 @@ object TvLink {
         }
         seen[id] = System.currentTimeMillis()
         emit()
-        return res.put("msgs", arr)
+        val msgsJson = jsJson(arr)
+        val sig = syncSig(id, epoch, msgsJson)
+        val sb = StringBuilder("{\"lumora\":1,\"known\":true,\"epoch\":").append(jsString(epoch))
+            .append(",\"name\":\"Lumora Phone\",\"msgs\":").append(msgsJson)
+        if (sig.isNotEmpty()) sb.append(",\"sig\":").append(jsString(sig))
+        return sb.append('}').toString()
     }
 }

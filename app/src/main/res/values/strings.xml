@@ -347,6 +347,8 @@
     <string name="tv_code">TV code</string>
     <string name="tv_code_placeholder">a3cc-db44-0851-2719</string>
     <string name="tv_name_optional">TV name (optional)</string>
+    <string name="tv_secret">Pairing secret (optional)</string>
+    <string name="tv_secret_placeholder">32 hex characters, from the QR code</string>
     <string name="tv_link_code">Link with TV code</string>
     <string name="tv_link_first">Link a TV first.</string>
     <string name="tv_linking">Linking… waiting for the TV to answer</string>

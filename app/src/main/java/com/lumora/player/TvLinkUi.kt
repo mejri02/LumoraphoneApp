@@ -76,10 +76,11 @@ fun CastSheet(vm: AppVM, close: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val ver = TvLink.version.intValue
     var code by remember { mutableStateOf("") }
     var nm by remember { mutableStateOf("") }
+    var secret by remember { mutableStateOf("") }
     val tvs = TvLink.list()
     val scope = rememberCoroutineScope()
-    fun linkAndVerify(input: String, name: String): Boolean {
-        val id = TvLink.add(input, name)
+    fun linkAndVerify(input: String, name: String, secret: String = ""): Boolean {
+        val id = TvLink.add(input, name, secret)
         if (id.isEmpty()) return false
         vm.toast("Linking… waiting for the TV to answer")
         scope.launch {
@@ -94,7 +95,7 @@ fun CastSheet(vm: AppVM, close: () -> Unit) {
     }
     val scan = rememberLauncherForActivityResult(ScanContract()) { r ->
         val txt = r.contents
-        if (txt != null && !linkAndVerify(txt, nm)) vm.toast("Not a Lumora TV code")
+        if (txt != null && !linkAndVerify(txt, nm, "")) vm.toast("Not a Lumora TV code")
     }
     AlertDialog(
         onDismissRequest = close,
@@ -138,10 +139,18 @@ fun CastSheet(vm: AppVM, close: () -> Unit) {
                 Text(stringResource(R.string.tv_enter_code), fontSize = MaterialTheme.typography.bodySmall.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(code, { code = it }, label = { Text(stringResource(R.string.tv_code)) }, singleLine = true, placeholder = { Text(stringResource(R.string.tv_code_placeholder)) })
                 OutlinedTextField(nm, { nm = it }, label = { Text(stringResource(R.string.tv_name_optional)) }, singleLine = true)
+                OutlinedTextField(
+                    secret, { secret = it },
+                    label = { Text(stringResource(R.string.tv_secret)) }, singleLine = true,
+                    placeholder = { Text(stringResource(R.string.tv_secret_placeholder)) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
+                )
                 OutlinedButton(onClick = {
-                    if (!linkAndVerify(code, nm)) vm.toast("Invalid TV code") else {
+                    if (!linkAndVerify(code, nm, secret)) vm.toast("Invalid TV code") else {
                         code = ""
                         nm = ""
+                        secret = ""
                     }
                 }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.tv_link_code)) }
             }
