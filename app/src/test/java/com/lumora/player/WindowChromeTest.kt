@@ -12,7 +12,7 @@ class WindowChromeTest {
             orientationChange(
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
-            )
+            ),
         )
     }
 
@@ -23,7 +23,7 @@ class WindowChromeTest {
             orientationChange(
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
                 ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
-            )
+            ),
         )
     }
 }
