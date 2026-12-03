@@ -93,8 +93,5 @@ jobs:
           path: config/ktlint/baseline.xml
           if-no-files-found: warn
 
-      - name: Format Kotlin sources
-        run: gradle ktlintFormat --no-daemon
-
       - name: Run static analysis
         run: gradle lintDebug detekt ktlintCheck --no-daemon
