@@ -44,9 +44,6 @@ jobs:
         with:
           gradle-version: '8.14.4'
 
-      - name: Format Kotlin sources
-        run: gradle ktlintFormat --no-daemon
-
       - name: Run unit tests
         run: gradle testDebugUnitTest --no-daemon
 
