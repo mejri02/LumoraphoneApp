@@ -1,5 +1,6 @@
 package com.lumora.player
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
@@ -43,7 +44,7 @@ class NetMockWebServerTest {
     fun cancellingTextCancelsTheUnderlyingHttpCall() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
-            val job = launch {
+            val job = launch(Dispatchers.Default) {
                 Net.textWithClient(server.url("/slow").toString(), OkHttpClient())
             }
             assertEquals("/slow", server.takeRequest(2, TimeUnit.SECONDS)?.path)
