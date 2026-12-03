@@ -16,13 +16,16 @@ import java.io.File
 
 private class FakeSettingsStorage(
     private val strings: MutableMap<String, String> = mutableMapOf(),
-    private val booleans: MutableMap<String, Boolean> = mutableMapOf()
+    private val booleans: MutableMap<String, Boolean> = mutableMapOf(),
 ) : SettingsStorage {
     override fun getString(key: String, default: String): String = strings[key] ?: default
+
     override fun putString(key: String, value: String) {
         strings[key] = value
     }
+
     override fun getBool(key: String, default: Boolean): Boolean = booleans[key] ?: default
+
     override fun putBool(key: String, value: Boolean) {
         booleans[key] = value
     }
@@ -30,16 +33,20 @@ private class FakeSettingsStorage(
 
 private class FakeSourcesStorage(
     var value: MutableList<Source> = mutableListOf(),
-    var active: String = ""
+    var active: String = "",
 ) : SourcesStorage {
     override fun sources(): List<Source> = value.toList()
+
     override fun saveSources(sources: List<Source>) {
         value = sources.toMutableList()
     }
+
     override fun activeSourceId(): String = active
+
     override fun setActiveSourceId(id: String) {
         active = id
     }
+
     override fun migrate(sourceId: String) = Unit
 }
 
@@ -48,24 +55,33 @@ private class FakeLibraryStorage : LibraryStorage {
     val progress = mutableMapOf<String, MutableList<Progress>>()
     val views = mutableMapOf<String, MutableList<Viewed>>()
 
-    override fun favorites(sourceId: String): MutableList<Item> = favorites[sourceId].orEmpty().toMutableList()
+    override fun favorites(sourceId: String): MutableList<Item> =
+        favorites[sourceId].orEmpty().toMutableList()
+
     override fun saveFavorites(sourceId: String, items: List<Item>) {
         favorites[sourceId] = items.toMutableList()
     }
-    override fun progress(sourceId: String): MutableList<Progress> = progress[sourceId].orEmpty().toMutableList()
+
+    override fun progress(sourceId: String): MutableList<Progress> =
+        progress[sourceId].orEmpty().toMutableList()
+
     override fun saveProgress(sourceId: String, items: List<Progress>) {
         progress[sourceId] = items.toMutableList()
     }
-    override fun views(sourceId: String): MutableList<Viewed> = views[sourceId].orEmpty().toMutableList()
+
+    override fun views(sourceId: String): MutableList<Viewed> =
+        views[sourceId].orEmpty().toMutableList()
+
     override fun saveViews(sourceId: String, items: List<Viewed>) {
         views[sourceId] = items.toMutableList()
     }
 }
 
 private class FakeDownloadsStorage(
-    var value: MutableList<Download> = mutableListOf()
+    var value: MutableList<Download> = mutableListOf(),
 ) : DownloadsStorage {
     override fun downloads(): MutableList<Download> = value.toMutableList()
+
     override fun saveDownloads(downloads: List<Download>) {
         value = downloads.toMutableList()
     }
@@ -119,8 +135,9 @@ class CatalogRepositoryTest {
     @Test
     fun cacheKeyIncludesCredentialsAndStaleUsesRefreshWindow() = runTest {
         val storage = mockk<CatalogStorage>()
+        val context = mockk<Context>(relaxed = true)
         coEvery { storage.time(any(), any()) } returns 1_000L
-        val repository = CatalogRepository(storage)
+        val repository = CatalogRepository(storage, context)
         val source = Source("id", "name", "xtream", "http://host", user = "u", pass = "p")
         val changed = source.copy(pass = "different")
         assertTrue(repository.cacheKey(source) != repository.cacheKey(changed))
