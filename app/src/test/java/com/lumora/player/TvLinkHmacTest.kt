@@ -20,7 +20,6 @@ import org.robolectric.RobolectricTestRunner
  */
 @RunWith(RobolectricTestRunner::class)
 class TvLinkHmacTest {
-
     private val secret = "0123456789abcdef0123456789abcdef"
     private val tvId = "a3ccdb4408512719"
 
@@ -32,14 +31,16 @@ class TvLinkHmacTest {
 
     @Test
     fun syncHmacMatchesTvVector() {
-        val msgsJson = "[{\"seq\":1,\"m\":{\"lumora\":1,\"op\":\"hello\",\"id\":\"ml3x9z1\",\"ts\":1796314559000,\"device\":\"phone\",\"name\":\"Lumora Phone\"}},{\"seq\":2,\"m\":{\"lumora\":1,\"op\":\"key\",\"id\":\"ml3x9z2\",\"ts\":1796314559100,\"key\":\"up\"}}]"
+        val msgsJson =
+            "[{\\\"seq\\\":1,\\\"m\\\":{\\\"lumora\\\":1,\\\"op\\\":\\\"hello\\\",\\\"id\\\":\\\"ml3x9z1\\\",\\\"ts\\\":1796314559000,\\\"device\\\":\\\"phone\\\",\\\"name\\\":\\\"Lumora Phone\\\"}},{\\\"seq\\\":2,\\\"m\\\":{\\\"lumora\\\":1,\\\"op\\\":\\\"key\\\",\\\"id\\\":\\\"ml3x9z2\\\",\\\"ts\\\":1796314559100,\\\"key\\\":\\\"up\\\"}}]"
         val sig = TvLink.hmacSha256Hex(secret, "lumora-sync|$tvId|ml3x9abc|$msgsJson")
         assertEquals("9dab362762b97baee201cef25c1d65e1fec941060b7053671f732ab07c5bea00", sig)
     }
 
     @Test
     fun syncHmacWithSlashInMessageMatchesTvVector() {
-        val msgsJson = "[{\"seq\":3,\"m\":{\"lumora\":1,\"op\":\"cast\",\"id\":\"ml3x9z3\",\"ts\":1796314559200,\"url\":\"http://192.168.1.10:8080/stream.m3u8\",\"title\":\"Test / Café\"}}]"
+        val msgsJson =
+            "[{\\\"seq\\\":3,\\\"m\\\":{\\\"lumora\\\":1,\\\"op\\\":\\\"cast\\\",\\\"id\\\":\\\"ml3x9z3\\\",\\\"ts\\\":1796314559200,\\\"url\\\":\\\"http://192.168.1.10:8080/stream.m3u8\\\",\\\"title\\\":\\\"Test / Café\\\"}}]"
         val sig = TvLink.hmacSha256Hex(secret, "lumora-sync|$tvId|ml3x9abc|$msgsJson")
         assertEquals("8d41af273364a27047f9ad139f39ef9e85c01c144508a94af6ff6ab0f8bd5c1e", sig)
     }
@@ -58,13 +59,19 @@ class TvLinkHmacTest {
             .put("title", "Test / Café")
         val arr = JSONArray().put(JSONObject().put("seq", 3).put("m", msg))
         val out = TvLink.jsJson(arr)
-        assertTrue("jsJson must leave '/' unescaped, got: $out", out.contains("\"http://192.168.1.10:8080/stream.m3u8\""))
+        assertTrue(
+            "jsJson must leave '/' unescaped, got: $out",
+            out.contains("\\"http://192.168.1.10:8080/stream.m3u8\\""),
+        )
         assertFalse("jsJson must not contain \\/ , got: $out", out.contains("\\/"))
         assertTrue("jsJson must keep non-ASCII as-is, got: $out", out.contains("Café"))
         // The serialized text must parse back to the same structure.
         val back = JSONArray(out)
         assertEquals(1, back.length())
-        assertEquals("http://192.168.1.10:8080/stream.m3u8", back.getJSONObject(0).getJSONObject("m").getString("url"))
+        assertEquals(
+            "http://192.168.1.10:8080/stream.m3u8",
+            back.getJSONObject(0).getJSONObject("m").getString("url"),
+        )
     }
 
     @Test
@@ -75,7 +82,10 @@ class TvLinkHmacTest {
         assertEquals("[]", TvLink.jsJson(JSONArray()))
         assertEquals("{}", TvLink.jsJson(JSONObject()))
         assertEquals("{\"a\":1}", TvLink.jsJson(JSONObject().put("a", 1)))
-        assertEquals("\"line\\nbreak\\ttab\\\"q\\\"\\\\slash\"", TvLink.jsJson("line\nbreak\ttab\"q\"\\slash"))
+        assertEquals(
+            "\"line\\nbreak\\ttab\\\"q\\\"\\\\slash\"",
+            TvLink.jsJson("line\nbreak\ttab\"q\"\\slash"),
+        )
         assertEquals("\"é\"", TvLink.jsJson("é"))
         assertEquals("1796314559000", TvLink.jsJson(1796314559000L))
         assertEquals("123.5", TvLink.jsJson(123.5))
@@ -83,7 +93,9 @@ class TvLinkHmacTest {
 
     @Test
     fun parseLinkExtractsIdAndSecretFromQr() {
-        val (id, sec) = TvLink.parseLink("lumora://pair?t=lumora-a3ccdb4408512719&s=0123456789ABCDEF0123456789ABCDEF")
+        val (id, sec) = TvLink.parseLink(
+            "lumora://pair?t=lumora-a3ccdb4408512719&s=0123456789ABCDEF0123456789ABCDEF",
+        )
         assertEquals("a3ccdb4408512719", id)
         assertEquals("0123456789abcdef0123456789abcdef", sec)
     }
